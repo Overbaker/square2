@@ -1,0 +1,7 @@
+[S2-SUPPRESS-BARE] apps/web/legacy/old.ts:1 has suppression eslint-disable without a reason — Instead: add the reason after the codes (-- why), or fix the cause
+[S2-DEP-NO-VENDOR] apps/web/src/db.ts imports pg — Instead: use the platform adapters instead of vendor SDKs
+[S2-SUPPRESS-UNREGISTERED] apps/web/src/index.ts:6 has suppression eslint-disable-next-line no-console — Instead: fix the cause, or register an exception in .square2/exceptions.yaml
+[S2-SUPPRESS-BARE] apps/web/src/index.ts:9 has suppression @ts-ignore without a reason — Instead: add the reason after the codes (-- why), or fix the cause
+[S2-SUPPRESS-UNREGISTERED] apps/web/src/index.ts:9 has suppression @ts-ignore — Instead: fix the cause, or register an exception in .square2/exceptions.yaml
+[S2-PY-BANNED-IMPORT] python/pkg/mod.py:2 TID251 `requests` is banned: use the shared client — Instead: use the shared http client
+[S2-SUPPRESS-UNREGISTERED] python/pkg/mod.py:8 has suppression noqa BLE001 — Instead: fix the cause, or register an exception in .square2/exceptions.yaml

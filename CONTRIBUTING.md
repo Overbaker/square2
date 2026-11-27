@@ -4,7 +4,7 @@ Contributions, rule engine adapters, and bug reports are welcome!
 
 ## Local Verification
 
-Requires **Node.js ≥ 22**:
+Requires **Node.js ≥ 22**. The tests also need **git**, **pnpm 12** and **uv 0.13** on `PATH`:
 
 ```sh
 npm install

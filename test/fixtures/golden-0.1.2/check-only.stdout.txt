@@ -1,0 +1,1 @@
+square2: ok (3 rules, 6 violations all baselined or excepted)

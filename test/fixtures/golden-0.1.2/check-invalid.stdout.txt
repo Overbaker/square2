@@ -1,0 +1,6 @@
+[S2-CATALOGUE] .square2/rules/zz-invalid.yaml: rule S2-INVALID-RULE missing dune_rule — Instead: add a non-empty dune_rule
+[S2-CATALOGUE] .square2/rules/zz-invalid.yaml: rule S2-INVALID-RULE missing scope — Instead: add a non-empty scope
+[S2-CATALOGUE] .square2/rules/zz-invalid.yaml: rule S2-INVALID-RULE missing instead — Instead: add a non-empty instead
+[S2-CATALOGUE] .square2/rules/zz-invalid.yaml: rule S2-INVALID-RULE missing owner — Instead: add a non-empty owner
+[S2-CATALOGUE] .square2/rules/zz-invalid.yaml: rule S2-INVALID-RULE invalid pattern options: pattern must be a non-empty regex — Instead: set options.pattern to a JavaScript regex (flags imsu, no nested quantifiers or backreferences)
+[S2-CATALOGUE] .square2/rules/zz-invalid.yaml: rule S2-INVALID-RULE missing fixture .square2/fixtures/S2-INVALID-RULE/bad/ — Instead: add a negative fixture under .square2/fixtures/S2-INVALID-RULE/bad/ that the rule must flag
