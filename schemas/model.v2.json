@@ -1,0 +1,1601 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:square2:schema:model:v2",
+  "title": "square2 model",
+  "description": "The model files under .square2/. x-policy marks how a field may change without an approval: description (free text), coverage (may only widen), permissions (may only shrink), minimum (may only rise), maximum (may only fall), ordered, fixed-records, fixed-map, by-kind, added-obligation, active, fresh-inputs. A field without a mark needs an approval for any change.",
+  "$defs": {
+    "policy": {
+      "description": "The policy of the repository: .square2/policy.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "branch",
+        "approvers",
+        "protected",
+        "max_exception_ttl_days",
+        "vendored_path"
+      ],
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "x-policy": "description"
+        },
+        "schema_version": {
+          "const": 2
+        },
+        "branch": {
+          "description": "The integration branch.",
+          "$ref": "#/$defs/text"
+        },
+        "approvers": {
+          "description": "Logins whose approval at the base admits a weaker model.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "x-policy": "permissions",
+          "minItems": 1
+        },
+        "protected": {
+          "description": "Paths compared by git object; a change needs an approval.",
+          "$ref": "#/$defs/globs",
+          "x-policy": "coverage"
+        },
+        "watched": {
+          "description": "Values inside tracked JSON files, written <path>#<JSON pointer>.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?![A-Za-z]:)(?!\\s)(?!(?:[^#]*/)?\\.{1,2}[/#])[^/#*?[{\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+(?:/[^/#*?[{\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+)*(?<!\\s)#(?:/[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*)?$"
+          },
+          "default": [],
+          "x-policy": "coverage"
+        },
+        "max_exception_ttl_days": {
+          "description": "The longest time an exception may live, in days.",
+          "type": "integer",
+          "minimum": 1,
+          "x-policy": "maximum"
+        },
+        "generated": {
+          "description": "Globs that no engine reads.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "x-policy": "permissions",
+          "default": []
+        },
+        "engines": {
+          "description": "Settings of the engines.",
+          "type": "object",
+          "default": {},
+          "propertyNames": {
+            "enum": [
+              "command",
+              "depcruise",
+              "eslint",
+              "pattern",
+              "ruff",
+              "suppressions"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/path"
+              },
+              "command": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/text"
+                },
+                "x-policy": "ordered"
+              }
+            }
+          }
+        },
+        "vendored_path": {
+          "description": "Where the tool is vendored, or null in the tool's own repository.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/path"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anchors": {
+          "description": "Files a decision proof may point into.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "x-policy": "permissions",
+          "default": []
+        },
+        "commands": {
+          "description": "The command texts that diagnostics print as the fix.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "check",
+            "generate"
+          ],
+          "default": {
+            "check": "square2 check",
+            "generate": "square2 generate"
+          },
+          "properties": {
+            "check": {
+              "$ref": "#/$defs/text",
+              "x-policy": "description"
+            },
+            "generate": {
+              "$ref": "#/$defs/text",
+              "x-policy": "description"
+            }
+          }
+        },
+        "enforcement_file": {
+          "description": "Tracked file whose enforcement block lists the laws.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/path"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      }
+    },
+    "guardrails": {
+      "description": "Guardrails: .square2/guardrails.json and .square2/guardrails.generated.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "guardrails"
+      ],
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "x-policy": "description"
+        },
+        "schema_version": {
+          "const": 2
+        },
+        "guardrails": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/guardrail"
+          }
+        }
+      }
+    },
+    "guardrail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "state",
+        "layer",
+        "class",
+        "level",
+        "owner",
+        "law",
+        "proof"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/rule_id"
+        },
+        "kind": {
+          "enum": [
+            "builtin",
+            "engine",
+            "external"
+          ]
+        },
+        "state": {
+          "description": "Rank: retired 0, demoted 1, proposed 2, observe 3, enforce 4. Only observe and enforce run. A change to a lower rank needs an approval; a change to a higher rank is free.",
+          "enum": [
+            "demoted",
+            "enforce",
+            "observe",
+            "proposed",
+            "retired"
+          ]
+        },
+        "layer": {
+          "enum": [
+            "author",
+            "gate",
+            "human",
+            "review",
+            "tests"
+          ]
+        },
+        "class": {
+          "enum": [
+            "crutch",
+            "invariant"
+          ]
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "owner": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "law": {
+          "description": "One sentence: what must hold.",
+          "type": "string",
+          "x-policy": "description"
+        },
+        "proof": {
+          "description": "A first proof is free; a changed or removed proof needs an approval.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/failure_proof"
+            },
+            {
+              "$ref": "#/$defs/decision_proof"
+            }
+          ]
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/engine_check"
+            },
+            {
+              "$ref": "#/$defs/external_check"
+            }
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/globs",
+          "x-policy": "coverage"
+        },
+        "exclude": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "x-policy": "permissions"
+        },
+        "instead": {
+          "description": "One line: what to do instead.",
+          "type": "string",
+          "x-policy": "description"
+        },
+        "require_reason": {
+          "description": "suppressions only: report only suppressions without a reason. Any change needs an approval.",
+          "type": "boolean"
+        },
+        "retire_when": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "retire_only_when": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "compensates_for": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "measure": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "note": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        }
+      }
+    },
+    "failure_proof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "commit",
+        "replay"
+      ],
+      "properties": {
+        "kind": {
+          "const": "failure"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,64}$"
+        },
+        "replay": {
+          "$ref": "#/$defs/path"
+        }
+      }
+    },
+    "decision_proof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "anchor"
+      ],
+      "properties": {
+        "kind": {
+          "const": "decision"
+        },
+        "anchor": {
+          "$ref": "#/$defs/anchor"
+        }
+      }
+    },
+    "engine_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine"
+      ],
+      "properties": {
+        "engine": {
+          "$ref": "#/$defs/text"
+        },
+        "options": {
+          "type": "object"
+        }
+      }
+    },
+    "external_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "external"
+      ],
+      "properties": {
+        "external": {
+          "enum": [
+            "build",
+            "process",
+            "prose",
+            "review",
+            "test",
+            "type"
+          ]
+        },
+        "command": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        }
+      }
+    },
+    "architecture": {
+      "description": "The structure of the repository: .square2/architecture.json. Every entry says why it exists and where it was decided (decided_by: an anchor inside one of the globs of policy.anchors) or which defect it was born from (born_from: a commit).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "workspaces",
+        "layers",
+        "units",
+        "zones",
+        "edges",
+        "stores",
+        "registries",
+        "reserved",
+        "journeys",
+        "owners",
+        "generated_marker"
+      ],
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "x-policy": "description"
+        },
+        "schema_version": {
+          "const": 2
+        },
+        "workspaces": {
+          "description": "Where units are discovered. Every member a source lists must be a unit that names the source in member_of, and every unit that names a source must be one of its members.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/workspace"
+          }
+        },
+        "layers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/layer"
+          }
+        },
+        "units": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/unit"
+          }
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/zone"
+          },
+          "x-policy": "fixed-records"
+        },
+        "edges": {
+          "$ref": "#/$defs/edges"
+        },
+        "stores": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/store"
+          }
+        },
+        "registries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/registry"
+          }
+        },
+        "reserved": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reserved"
+          }
+        },
+        "journeys": {
+          "$ref": "#/$defs/journeys"
+        },
+        "owners": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/owner"
+          }
+        },
+        "generated_marker": {
+          "$ref": "#/$defs/generated_marker"
+        }
+      }
+    },
+    "review": {
+      "description": "Settings of the AI review and of issue publishing: .square2/review.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version"
+      ],
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "x-policy": "description"
+        },
+        "schema_version": {
+          "const": 2
+        },
+        "language": {
+          "enum": [
+            "auto",
+            "en",
+            "zh"
+          ],
+          "x-policy": "description"
+        },
+        "notify": {
+          "description": "Logins mentioned on a published issue.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-policy": "description"
+        },
+        "max_new_issues_per_run": {
+          "type": "integer",
+          "minimum": 0,
+          "x-policy": "description"
+        },
+        "reviewers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "family",
+              "model"
+            ],
+            "properties": {
+              "family": {
+                "$ref": "#/$defs/text"
+              },
+              "provider": {
+                "$ref": "#/$defs/text"
+              },
+              "model": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          },
+          "x-policy": "description"
+        },
+        "risk_paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "x-policy": "description"
+        },
+        "exclude": {
+          "description": "Globs the review never reads.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "x-policy": "permissions"
+        },
+        "max_findings": {
+          "type": "integer",
+          "minimum": 1,
+          "x-policy": "description"
+        },
+        "max_input_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "x-policy": "description"
+        },
+        "max_calls_per_run": {
+          "type": "integer",
+          "minimum": 1,
+          "x-policy": "description"
+        },
+        "skip_note": {
+          "type": "boolean",
+          "x-policy": "description"
+        },
+        "triage_patterns": {
+          "description": "Texts that mark a change for a closer review.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "allOf": [
+              {
+                "pattern": "^[^\\r\\n\\u2028\\u2029]*$"
+              },
+              {
+                "pattern": "\\S"
+              }
+            ]
+          },
+          "x-policy": "description"
+        },
+        "price": {
+          "description": "The price of the review model per million tokens.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "input",
+            "cached",
+            "output"
+          ],
+          "properties": {
+            "input": {
+              "type": "number",
+              "minimum": 0
+            },
+            "cached": {
+              "type": "number",
+              "minimum": 0
+            },
+            "output": {
+              "type": "number",
+              "minimum": 0
+            },
+            "currency": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "x-policy": "description"
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "monthly_minutes": {
+                  "type": "number",
+                  "minimum": 1
+                },
+                "workflows": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/$defs/text"
+                  }
+                },
+                "jobs": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          ],
+          "x-policy": "description"
+        },
+        "trailers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "$ref": "#/$defs/trailer_keys"
+            },
+            "change_id": {
+              "$ref": "#/$defs/trailer_keys"
+            },
+            "provenance": {
+              "$ref": "#/$defs/trailer_keys"
+            }
+          },
+          "x-policy": "description"
+        }
+      }
+    },
+    "trailer_keys": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$"
+      },
+      "x-policy": "description"
+    },
+    "lock": {
+      "description": "The vendored copy of the tool: .square2/lock.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "commit",
+        "tree_sha256"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/text"
+        },
+        "commit": {
+          "$ref": "#/$defs/text"
+        },
+        "tree_sha256": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:[-.][a-z0-9]+)*$"
+    },
+    "ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      },
+      "x-policy": "coverage"
+    },
+    "rule_id": {
+      "description": "A guardrail id.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$"
+    },
+    "path": {
+      "description": "Repository-relative POSIX path without wildcards: no empty, . or .. segment, no leading or trailing / or white space, no drive prefix, no control character.",
+      "type": "string",
+      "pattern": "^(?![A-Za-z]:)(?!\\s)(?!(?:.*/)?\\.{1,2}(?:/|$))[^/*?[{\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+(?:/[^/*?[{\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+)*(?<!\\s)$"
+    },
+    "glob": {
+      "description": "Repository-relative POSIX glob (**, *, ?, [...], {a,b}): no leading / or white space, no trailing white space, no .. segment, no backslash, no drive prefix, no control character.",
+      "type": "string",
+      "pattern": "^(?![A-Za-z]:)(?!\\s)(?!(?:.*/)?\\.\\.(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+(?:/[^/\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+)*(?<!\\s)$"
+    },
+    "globs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/glob"
+      },
+      "x-policy": "coverage"
+    },
+    "sha": {
+      "description": "A commit id, abbreviated or full (SHA-1 or SHA-256 object format).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,64}$",
+      "x-policy": "added-obligation"
+    },
+    "anchor": {
+      "description": "A tracked file under policy.anchors and its explicit HTML marker, written as path#id; the path may hold spaces.",
+      "type": "string",
+      "pattern": "^(?![A-Za-z]:)(?!\\s)(?!(?:[^#]*/)?\\.{1,2}[/#])[^/#*?[{\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+(?:/[^/#*?[{\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+)*(?<!\\s)#[^\\s#\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$",
+      "x-policy": "added-obligation"
+    },
+    "provenance": {
+      "anyOf": [
+        {
+          "required": [
+            "decided_by"
+          ]
+        },
+        {
+          "required": [
+            "born_from"
+          ]
+        }
+      ]
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "directories",
+            "pnpm",
+            "tsconfig",
+            "uv"
+          ]
+        },
+        "dir": {
+          "description": "pnpm and uv: the workspace directory the tool is run in.",
+          "$ref": "#/$defs/dir"
+        },
+        "file": {
+          "description": "tsconfig: the solution config tsc reads.",
+          "$ref": "#/$defs/path"
+        },
+        "glob": {
+          "description": "directories: the directory glob.",
+          "$ref": "#/$defs/glob"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        },
+        "root": {
+          "description": "pnpm and uv: whether the workspace directory is only an aggregator of members or is itself a unit.",
+          "enum": [
+            "aggregator",
+            "unit"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        },
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "pnpm",
+                    "uv"
+                  ]
+                }
+              },
+              "required": [
+                "dir"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "glob"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "tsconfig"
+                  ]
+                }
+              },
+              "required": [
+                "file"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "dir"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "glob"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "directories"
+                  ]
+                }
+              },
+              "required": [
+                "glob"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "dir"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "may_import",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "may_import": {
+          "$ref": "#/$defs/ids",
+          "x-policy": "permissions"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "kind",
+        "layer",
+        "language",
+        "runtime",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "kind": {
+          "enum": [
+            "app",
+            "area",
+            "package",
+            "python-app",
+            "python-package",
+            "tool",
+            "vendored"
+          ]
+        },
+        "layer": {
+          "$ref": "#/$defs/id"
+        },
+        "language": {
+          "enum": [
+            "js",
+            "mixed",
+            "none",
+            "py",
+            "ts"
+          ]
+        },
+        "runtime": {
+          "description": "The runtime that owns the unit's code, or shared when several do.",
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "member_of": {
+          "$ref": "#/$defs/ids"
+        },
+        "entrypoints": {
+          "description": "Export keys must equal these subpaths. Zone ids document the intended targets.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^\\.(?:/[A-Za-z0-9._*-]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/id"
+          },
+          "x-policy": "fixed-map"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        },
+        "tests": {
+          "description": "Additional test files for this unit located outside its directory.",
+          "$ref": "#/$defs/globs"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "unit",
+        "role",
+        "paths",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "unit": {
+          "$ref": "#/$defs/id"
+        },
+        "role": {
+          "enum": [
+            "adapter",
+            "composition-root",
+            "entry",
+            "feature",
+            "generated",
+            "migration",
+            "port",
+            "routing",
+            "telemetry",
+            "test",
+            "vendored"
+          ],
+          "description": "vendored: code copied from elsewhere and never edited here; exempt from the generated-file check"
+        },
+        "paths": {
+          "$ref": "#/$defs/globs",
+          "x-policy": "permissions"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "edges": {
+      "description": "Import edges and their provenance. A registry may interpret per-edge extension data.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "forbid",
+        "why"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/path"
+        },
+        "forbid": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/rule_id"
+              }
+            }
+          }
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        },
+        "owner": {
+          "$ref": "#/$defs/text"
+        },
+        "observe": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rule_id"
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        },
+        "extension": {
+          "type": "object",
+          "description": "Opaque data validated by the registry that consumes this edge."
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "store": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "owner",
+        "schema",
+        "writers",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "blob",
+            "postgres",
+            "search-index",
+            "sqlite-file"
+          ]
+        },
+        "owner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "unit",
+            "file"
+          ],
+          "properties": {
+            "unit": {
+              "$ref": "#/$defs/id"
+            },
+            "file": {
+              "$ref": "#/$defs/path"
+            }
+          }
+        },
+        "schema": {
+          "description": "Where the store's schema (DDL) is written today.",
+          "$ref": "#/$defs/globs",
+          "x-policy": "permissions"
+        },
+        "writers": {
+          "description": "The closed list of zones that open or write the store.",
+          "$ref": "#/$defs/ids",
+          "x-policy": "permissions"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "registry": {
+      "description": "Tracked outputs made by one generator from one source. The generator argv must contain {out}: check runs every generator with {out} set to one fresh directory outside the repository and compares the complete fresh set, bytes and executable bit, with the files under the outputs in the work tree; generate runs it with {out} set to the repository root.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sources",
+        "generator",
+        "outputs",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "sources": {
+          "$ref": "#/$defs/globs",
+          "description": "Every input that decides the bytes: generator code, its helpers, the source files and the lock files of its toolchain."
+        },
+        "prepare": {
+          "description": "A command run in the checkout before the generator, such as a build the generator imports; it may write ignored paths only.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "x-policy": "ordered"
+        },
+        "generator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "argv"
+          ],
+          "properties": {
+            "argv": {
+              "$ref": "#/$defs/argv"
+            },
+            "timeout_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600
+            }
+          }
+        },
+        "outputs": {
+          "$ref": "#/$defs/globs"
+        },
+        "after": {
+          "description": "Registries whose outputs this generator reads; they are generated first.",
+          "$ref": "#/$defs/ids"
+        },
+        "inputs": {
+          "description": "Where the generator reads the outputs of the registries in after: below {out} (out) or the tracked copies in the checkout (checkout).",
+          "enum": [
+            "checkout",
+            "out"
+          ],
+          "x-policy": "fresh-inputs"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "reserved": {
+      "description": "A file name with a fixed meaning in a fixed directory. Instances are discovered by the pattern; nobody lists them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "dir",
+        "pattern",
+        "feeds",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "dir": {
+          "$ref": "#/$defs/path"
+        },
+        "pattern": {
+          "description": "Regular expression for the file name inside dir.",
+          "$ref": "#/$defs/text"
+        },
+        "exclude": {
+          "description": "Names omitted from discovery. Matching names still participate in prefix and append-only checks.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "x-policy": "permissions"
+        },
+        "feeds": {
+          "description": "What consumes the discovered instances.",
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        },
+        "prefix_pattern": {
+          "description": "Regular expression for recognizing prefixes independently of the full filename pattern. Defaults to pattern.",
+          "$ref": "#/$defs/text"
+        },
+        "unique_prefix": {
+          "description": "One-based capture group of the prefix pattern whose value must be unique.",
+          "type": "integer",
+          "minimum": 1,
+          "x-policy": "added-obligation"
+        },
+        "strict": {
+          "description": "Require every file in dir to match the pattern or be explicitly excluded.",
+          "type": "boolean",
+          "x-policy": "minimum"
+        },
+        "append_only": {
+          "description": "Preserve base files and require each addition to exceed the largest base prefix numerically.",
+          "type": "boolean",
+          "x-policy": "minimum"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        },
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "append_only": {
+                  "const": false
+                }
+              }
+            },
+            {
+              "required": [
+                "unique_prefix"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "journeys": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dir",
+        "pattern",
+        "status",
+        "why"
+      ],
+      "properties": {
+        "dir": {
+          "$ref": "#/$defs/path"
+        },
+        "pattern": {
+          "$ref": "#/$defs/glob"
+        },
+        "status": {
+          "description": "planned: the directory may not exist yet.",
+          "enum": [
+            "active",
+            "planned"
+          ],
+          "x-policy": "active"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        },
+        "test_files": {
+          "description": "Repository-wide names of test files, independent of runner inclusion.",
+          "$ref": "#/$defs/globs"
+        },
+        "hermetic_tests": {
+          "description": "Test file globs run by each hermetic package script.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/globs"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "who",
+        "review_required",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "who": {
+          "$ref": "#/$defs/text"
+        },
+        "review_required": {
+          "$ref": "#/$defs/globs"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "generated_marker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lines",
+        "patterns",
+        "names",
+        "exclude",
+        "block_begin",
+        "block_end",
+        "why"
+      ],
+      "properties": {
+        "lines": {
+          "description": "How many leading lines of a file are scanned for a header, whatever their length.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "x-policy": "minimum"
+        },
+        "patterns": {
+          "description": "Header patterns by comment kind: each applies to the files its comment syntax belongs to; a leading line that matches (case-insensitive) marks the file as generated.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "files",
+              "regex"
+            ],
+            "properties": {
+              "kind": {
+                "$ref": "#/$defs/text"
+              },
+              "files": {
+                "$ref": "#/$defs/globs",
+                "x-policy": "coverage"
+              },
+              "regex": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          },
+          "x-policy": "by-kind"
+        },
+        "names": {
+          "description": "File name globs for formats that cannot carry a header; a matching file must be a registry output or vendored.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "x-policy": "coverage"
+        },
+        "prospective": {
+          "description": "Globs of patterns[].files and names that may match no file yet, such as the naming convention of a generator the repository has not added; every other selector must match a file.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "x-policy": "permissions"
+        },
+        "exclude": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "x-policy": "permissions"
+        },
+        "block_begin": {
+          "$ref": "#/$defs/text"
+        },
+        "block_end": {
+          "$ref": "#/$defs/text"
+        },
+        "why": {
+          "$ref": "#/$defs/text",
+          "x-policy": "description"
+        },
+        "decided_by": {
+          "$ref": "#/$defs/anchor"
+        },
+        "born_from": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        }
+      ]
+    },
+    "dir": {
+      "description": "Repository-relative directory, \".\" for the root.",
+      "anyOf": [
+        {
+          "const": "."
+        },
+        {
+          "$ref": "#/$defs/path"
+        }
+      ]
+    },
+    "argv": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/text"
+      },
+      "x-policy": "ordered"
+    }
+  }
+}

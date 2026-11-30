@@ -1,0 +1,500 @@
+/**
+ * Repository-relative globs over POSIX paths: `**` (any number of whole segments), `*` and `?`
+ * (within one segment), `[…]` classes (`!` or `^` negates, a following `+` repeats) and `{a,b}` alternatives.
+ */
+
+/** @type {Map<string, RegExp>} */
+const cache = new Map();
+
+const REGEX_SPECIAL = new Set(['\\', '^', '$', '.', '|', '+', '(', ')', '[', ']', '{', '}', '*', '?']);
+
+export class GlobError extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = 'GlobError';
+  }
+}
+
+/**
+ * @param {string} glob
+ * @returns {string} the glob without its leading `./` segments
+ */
+function stripDot(glob) {
+  return glob.replace(/^(?:\.\/)+/, '');
+}
+
+/** Most repeats (`*`, or a class followed by `+`) in one path segment, and most `**` segments in a glob. */
+const MAX_SEGMENT_REPEATS = 3;
+const MAX_GLOBSTARS = 3;
+
+/**
+ * @typedef {{ kind: 'lit', ch: string } | { kind: 'any' } | { kind: 'star' } | { kind: 'globstar', end: boolean }
+ *   | { kind: 'class', negate: boolean, body: string, plus: boolean } | { kind: 'alt', alternatives: Token[][] }} Token
+ */
+
+/**
+ * @param {string} glob
+ * @returns {string} the glob with `**` segments that follow each other written as one
+ */
+function collapseGlobstars(glob) {
+  return glob.replace(/(^|\/)\*\*(?:\/\*\*)+(?=\/|$)/g, '$1**');
+}
+
+/**
+ * @param {string} glob
+ * @param {number} i index of `[`
+ * @returns {{ negate: boolean, body: string, close: number } | null} close is the index of the closing `]`;
+ * null when the bracket is literal text
+ */
+function classAt(glob, i) {
+  let start = i + 1;
+  const negate = glob[start] === '!' || glob[start] === '^';
+  if (negate) start++;
+  const close = glob.indexOf(']', start + 1);
+  if (close < 0) return null;
+  return { negate, body: glob.slice(start, close), close };
+}
+
+/**
+ * @param {string} glob
+ * @param {number} start index just after `{`
+ * @returns {{ alternatives: string[], end: number } | null} end is the index of the closing `}`
+ */
+function splitBraces(glob, start) {
+  const alternatives = [];
+  let depth = 0;
+  let current = '';
+  for (let i = start; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '[') {
+      const cls = classAt(glob, i);
+      if (cls) {
+        current += glob.slice(i, cls.close + 1);
+        i = cls.close;
+        continue;
+      }
+    }
+    if (ch === '{') depth++;
+    if (ch === '}') {
+      if (depth === 0) {
+        alternatives.push(current);
+        return { alternatives, end: i };
+      }
+      depth--;
+    }
+    if (ch === ',' && depth === 0) {
+      alternatives.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  return null;
+}
+
+/**
+ * @param {string} glob
+ * @returns {Token[]}
+ */
+function parse(glob) {
+  /** @type {Token[]} */
+  const tokens = [];
+  for (let i = 0; i < glob.length; i++) {
+    const ch = /** @type {string} */ (glob[i]);
+    if (ch === '*') {
+      if (glob[i + 1] === '*') {
+        const segmentStart = i === 0 || glob[i - 1] === '/';
+        const segmentEnd = i + 2 === glob.length || glob[i + 2] === '/';
+        if (segmentStart && segmentEnd) {
+          if (i + 2 === glob.length) {
+            tokens.push({ kind: 'globstar', end: true });
+            i += 1;
+          } else {
+            tokens.push({ kind: 'globstar', end: false });
+            i += 2;
+          }
+          continue;
+        }
+        i += 1;
+      }
+      tokens.push({ kind: 'star' });
+    } else if (ch === '?') {
+      tokens.push({ kind: 'any' });
+    } else if (ch === '[') {
+      const cls = classAt(glob, i);
+      if (!cls) {
+        tokens.push({ kind: 'lit', ch });
+        continue;
+      }
+      i = cls.close;
+      const plus = glob[i + 1] === '+';
+      if (plus) i++;
+      tokens.push({ kind: 'class', negate: cls.negate, body: cls.body, plus });
+    } else if (ch === '{') {
+      const split = splitBraces(glob, i + 1);
+      if (!split) {
+        tokens.push({ kind: 'lit', ch });
+        continue;
+      }
+      tokens.push({ kind: 'alt', alternatives: split.alternatives.map(parse) });
+      i = split.end;
+    } else {
+      tokens.push({ kind: 'lit', ch });
+    }
+  }
+  return tokens;
+}
+
+/**
+ * @param {{ negate: boolean, body: string }} cls
+ * @returns {string} the class as a regular expression class
+ */
+function classSource(cls) {
+  const body = cls.body.replace(/[\\\]]/g, '\\$&').replace(/^-|-$/g, '\\-');
+  return `[${cls.negate ? '^/' : ''}${body}]`;
+}
+
+/**
+ * @param {Token[]} tokens
+ * @returns {string} regular expression source without anchors
+ */
+function render(tokens) {
+  let re = '';
+  for (const t of tokens) {
+    switch (t.kind) {
+      case 'lit': re += REGEX_SPECIAL.has(t.ch) ? `\\${t.ch}` : t.ch; break;
+      case 'any': re += '[^/]'; break;
+      case 'star': re += '[^/]*'; break;
+      case 'globstar': re += t.end ? '[\\s\\S]*' : '(?:[\\s\\S]*/)?'; break;
+      case 'class': re += classSource(t) + (t.plus ? '+' : ''); break;
+      case 'alt': re += `(?:${t.alternatives.map(render).join('|')})`; break;
+    }
+  }
+  return re;
+}
+
+/**
+ * What a glob fragment costs, as the most over every choice of brace alternatives: repeats in a
+ * fragment without `/` (none), before its first `/` (first), after its last `/` (last), in a whole
+ * segment inside it (inner), and its `**` segments (globstars).
+ * @typedef {{ none: number, first: number, last: number, inner: number, globstars: number }} Cost
+ */
+
+/** @type {Cost} */
+const EMPTY = { none: 0, first: -Infinity, last: -Infinity, inner: -Infinity, globstars: 0 };
+/** @type {Cost} */
+const REPEAT = { ...EMPTY, none: 1 };
+/** @type {Cost} */
+const SLASH = { none: -Infinity, first: 0, last: 0, inner: -Infinity, globstars: 0 };
+/** @type {Cost} */
+const GLOBSTAR = { ...EMPTY, globstars: 1 };
+
+/**
+ * @param {Cost} a
+ * @param {Cost} b
+ * @returns {Cost} the cost of `a` followed by `b`
+ */
+function then(a, b) {
+  return {
+    none: a.none + b.none,
+    first: Math.max(a.first, a.none + b.first),
+    last: Math.max(b.last, a.last + b.none),
+    inner: Math.max(a.inner, b.inner, a.last + b.first),
+    globstars: a.globstars + b.globstars,
+  };
+}
+
+/**
+ * @param {Token[]} tokens
+ * @returns {Cost}
+ */
+function cost(tokens) {
+  let c = EMPTY;
+  for (const t of tokens) {
+    if (t.kind === 'star' || (t.kind === 'class' && t.plus)) c = then(c, REPEAT);
+    else if (t.kind === 'lit' && t.ch === '/') c = then(c, SLASH);
+    else if (t.kind === 'globstar') c = then(c, t.end ? GLOBSTAR : then(GLOBSTAR, SLASH));
+    else if (t.kind === 'alt') {
+      const alternatives = t.alternatives.map(cost);
+      /** @param {keyof Cost} k */
+      const most = (k) => Math.max(...alternatives.map((a) => a[k]));
+      c = then(c, { none: most('none'), first: most('first'), last: most('last'), inner: most('inner'), globstars: most('globstars') });
+    }
+  }
+  return c;
+}
+
+/**
+ * A state of the matcher: `test` reads one character and goes to `next`; `split` goes to every
+ * state of `outs` without reading; `end` accepts.
+ * @typedef {{ kind: 'test', test: (ch: string) => boolean, next: number } | { kind: 'split', outs: number[] } | { kind: 'end' }} State
+ */
+
+/** @param {string} ch */
+const notSlash = (ch) => ch !== '/';
+/** @param {string} ch */
+const anyChar = (ch) => ch.length === 1;
+/** @param {string} ch */
+const isSlash = (ch) => ch === '/';
+
+/**
+ * Builds the states of `tokens` in front of the state `next`.
+ * @param {Token[]} tokens
+ * @param {number} next
+ * @param {State[]} states
+ * @returns {number} the first state
+ */
+function build(tokens, next, states) {
+  /** @param {State} state */
+  const add = (state) => states.push(state) - 1;
+  let at = next;
+  for (let k = tokens.length - 1; k >= 0; k--) {
+    const t = /** @type {Token} */ (tokens[k]);
+    if (t.kind === 'lit') {
+      const ch = t.ch;
+      at = add({ kind: 'test', test: (c) => c === ch, next: at });
+    } else if (t.kind === 'any') {
+      at = add({ kind: 'test', test: notSlash, next: at });
+    } else if (t.kind === 'star' || (t.kind === 'globstar' && t.end)) {
+      const loop = add({ kind: 'split', outs: [] });
+      const step = add({ kind: 'test', test: t.kind === 'star' ? notSlash : anyChar, next: loop });
+      /** @type {{ outs: number[] }} */ (states[loop]).outs = [step, at];
+      at = loop;
+    } else if (t.kind === 'globstar') {
+      const slash = add({ kind: 'test', test: isSlash, next: at });
+      const loop = add({ kind: 'split', outs: [] });
+      const step = add({ kind: 'test', test: anyChar, next: loop });
+      /** @type {{ outs: number[] }} */ (states[loop]).outs = [step, slash];
+      at = add({ kind: 'split', outs: [at, loop] });
+    } else if (t.kind === 'class') {
+      const re = new RegExp(`^${classSource(t)}$`);
+      /** @param {string} c */
+      const test = (c) => re.test(c);
+      if (t.plus) {
+        const loop = add({ kind: 'split', outs: [] });
+        const step = add({ kind: 'test', test, next: loop });
+        /** @type {{ outs: number[] }} */ (states[loop]).outs = [step, at];
+        at = step;
+      } else {
+        at = add({ kind: 'test', test, next: at });
+      }
+    } else {
+      const target = at;
+      at = add({ kind: 'split', outs: t.alternatives.map((alt) => build(alt, target, states)) });
+    }
+  }
+  return at;
+}
+
+/**
+ * A set of states the matcher can be in after some characters, closed under `split`; `next` keeps
+ * the set reached over a character code, once computed.
+ * @typedef {{ ids: number[], accept: boolean, kept: boolean, next: Map<number, Reached> }} Reached
+ */
+
+/**
+ * A matcher that follows every state it can be in at once, so its time is the length of the path
+ * times the size of the glob, whatever the glob holds. The sets it reaches and the steps between
+ * them are kept in a table that fills while matching, up to a limit for each glob; beyond the limit
+ * it computes each step without keeping it.
+ * @typedef {{ states: State[], start: Reached, sets: Map<string, Reached>, steps: number }} Matcher
+ */
+
+/** Most sets of states, and most steps between them, that one glob keeps. */
+const MAX_KEPT_SETS = 1024;
+const MAX_KEPT_STEPS = 65536;
+
+/** @type {Map<string, Matcher>} */
+const matchers = new Map();
+/** @type {Map<string, Matcher>} the matcher of each glob text seen before, leading `./` included */
+const byText = new Map();
+
+/**
+ * @param {State[]} states
+ * @param {number[]} from
+ * @returns {number[]} the test and end states reachable without reading, in ascending order
+ */
+function closure(states, from) {
+  const seen = new Set();
+  const out = [];
+  const stack = from.slice();
+  while (stack.length > 0) {
+    const s = /** @type {number} */ (stack.pop());
+    if (seen.has(s)) continue;
+    seen.add(s);
+    const state = /** @type {State} */ (states[s]);
+    if (state.kind === 'split') stack.push(...state.outs);
+    else out.push(s);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/**
+ * @param {Matcher} m
+ * @param {number[]} ids
+ * @returns {Reached} the kept set with these states, a new one kept while there is room, or a new one not kept
+ */
+function reach(m, ids) {
+  const key = ids.join(',');
+  const known = m.sets.get(key);
+  if (known) return known;
+  /** @type {Reached} */
+  const set = { ids, accept: ids.some((s) => /** @type {State} */ (m.states[s]).kind === 'end'), kept: false, next: new Map() };
+  if (m.sets.size < MAX_KEPT_SETS) {
+    set.kept = true;
+    m.sets.set(key, set);
+  }
+  return set;
+}
+
+/**
+ * @param {Matcher} m
+ * @param {Reached} from
+ * @param {number} code
+ * @returns {Reached} the set reached from `from` over the character with this code
+ */
+function step(m, from, code) {
+  const ch = String.fromCharCode(code);
+  const targets = [];
+  for (const s of from.ids) {
+    const state = /** @type {State} */ (m.states[s]);
+    if (state.kind === 'test' && state.test(ch)) targets.push(state.next);
+  }
+  const to = reach(m, closure(m.states, targets));
+  if (from.kept && to.kept && m.steps < MAX_KEPT_STEPS) {
+    from.next.set(code, to);
+    m.steps++;
+  }
+  return to;
+}
+
+/**
+ * @param {State[]} states
+ * @param {number} start
+ * @returns {Matcher}
+ */
+function matcher(states, start) {
+  /** @type {Matcher} */
+  const m = { states, start: /** @type {Reached} */ (/** @type {unknown} */ (null)), sets: new Map(), steps: 0 };
+  m.start = reach(m, closure(states, [start]));
+  return m;
+}
+
+/**
+ * @param {Matcher} m
+ * @param {string} path
+ * @returns {boolean}
+ */
+function runMatcher(m, path) {
+  let set = m.start;
+  for (let i = 0; i < path.length; i++) {
+    if (set.ids.length === 0) return false;
+    const code = path.charCodeAt(i);
+    set = set.next.get(code) ?? step(m, set, code);
+  }
+  return set.accept;
+}
+
+/**
+ * @param {string} key a glob without its leading `./`
+ * @returns {RegExp | string} the compiled expression, or why it cannot be compiled
+ */
+function compile(key) {
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const tokens = parse(collapseGlobstars(key));
+  const c = cost(tokens);
+  if (Math.max(c.none, c.first, c.last, c.inner) > MAX_SEGMENT_REPEATS) {
+    return `has more than ${MAX_SEGMENT_REPEATS} repeats (* or a class with +) in one path segment`;
+  }
+  if (c.globstars > MAX_GLOBSTARS) return `has more than ${MAX_GLOBSTARS} ** segments`;
+  try {
+    const re = new RegExp(`^${render(tokens)}$`);
+    /** @type {State[]} */
+    const states = [{ kind: 'end' }];
+    matchers.set(key, matcher(states, build(tokens, 0, states)));
+    cache.set(key, re);
+    return re;
+  } catch (err) {
+    return `cannot be compiled (${/** @type {Error} */ (err).message})`;
+  }
+}
+
+/**
+ * @param {string} glob
+ * @returns {string | null} why the glob is not a valid repository-relative glob, or null
+ */
+export function globProblem(glob) {
+  if (typeof glob !== 'string' || glob.trim() === '') return 'is empty';
+  const key = stripDot(glob);
+  if (key.trim() === '') return 'is empty';
+  if (key.startsWith('/') || /^[A-Za-z]:/.test(key)) return 'is absolute';
+  if (key.includes('\\')) return 'uses a backslash';
+  if (key.split('/').some((s) => s === '..')) return 'leaves the repository (..)';
+  const compiled = compile(key);
+  return typeof compiled === 'string' ? compiled : null;
+}
+
+/**
+ * @param {string} glob
+ * @returns {RegExp}
+ */
+export function globToRegExp(glob) {
+  const problem = globProblem(glob);
+  if (problem) throw new GlobError(`glob "${glob}" ${problem}`);
+  return /** @type {RegExp} */ (cache.get(stripDot(glob)));
+}
+
+/**
+ * @param {string} path POSIX, repository-relative
+ * @param {string} glob
+ * @returns {boolean}
+ */
+export function matchGlob(path, glob) {
+  let m = byText.get(glob);
+  if (m === undefined) {
+    globToRegExp(glob);
+    m = /** @type {Matcher} */ (matchers.get(stripDot(glob)));
+    byText.set(glob, m);
+  }
+  return runMatcher(m, path);
+}
+
+/**
+ * @param {string} path
+ * @param {readonly string[]} globs
+ * @returns {boolean}
+ */
+export function matchAny(path, globs) {
+  return globs.some((g) => matchGlob(path, g));
+}
+
+/**
+ * @param {string} glob
+ * @returns {boolean} whether the glob has any wildcard
+ */
+export function isPattern(glob) {
+  return /[*?[{]/.test(glob);
+}
+
+/**
+ * @param {Token[]} tokens
+ * @returns {boolean} whether every choice of brace alternatives holds a literal other than `/` and `.`
+ */
+function holdsLiteral(tokens) {
+  return tokens.some((t) => (t.kind === 'lit' && t.ch !== '/' && t.ch !== '.') || (t.kind === 'alt' && t.alternatives.every(holdsLiteral)));
+}
+
+/**
+ * Whether every alternative of the glob holds at least one literal character other than `/` and
+ * `.`. A class is never a literal; a brace group counts when every one of its alternatives holds
+ * such a character.
+ * @param {string} glob
+ * @returns {boolean}
+ */
+export function globHasLiteral(glob) {
+  const problem = globProblem(glob);
+  if (problem) throw new GlobError(`glob "${glob}" ${problem}`);
+  return holdsLiteral(parse(collapseGlobstars(stripDot(glob))));
+}

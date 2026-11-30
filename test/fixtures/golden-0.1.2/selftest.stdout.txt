@@ -1,1 +1,0 @@
-selftest: 6 rule(s) fired on their bad fixtures
