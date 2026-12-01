@@ -39,6 +39,7 @@ import { check as suppressions } from './engines/suppressions.mjs';
  * @property {Run} run allow-listed environment, shell false
  * @property {(line: string) => void} notice
  * @property {(name: string, pkg: string) => string[]} [resolveBin] for tests; without it an engine finds a Node tool below model.root
+ * @property {import('./builtin/registries.mjs').Prepared} [prepared] set by check: the prepare commands of the registries, which ran before the self-test and RUN; the check of the registries then starts none
  */
 
 /** @typedef {{ findings: RawFinding[], version: string, unknown: string[] }} CheckResult */

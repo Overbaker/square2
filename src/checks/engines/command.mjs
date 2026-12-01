@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { withoutPaths } from '../../base/notices.mjs';
 import { absoluteContext, engineFailed, excludesOf, noticeProgram, optionsOf, relativeToRoot, ruleSelector, start } from '../engine-util.mjs';
 
 /**
@@ -50,13 +51,10 @@ export function commandArgv(guardrail, root, repoRoot) {
 /**
  * @param {string} text
  * @param {string} path an absolute path
- * @returns {boolean} whether the path stands in the text as a whole: after the start, white space, a
- * quote, a bracket or `file://`, and before the end, a separator, white space, a quote, a bracket or a
- * full stop that ends the text or a sentence
+ * @returns {boolean} whether the path stands in the text as a whole, by the rule of withoutPaths of base/notices
  */
 export function holdsPath(text, path) {
-  const literal = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?:file://|(?<![^\\s"'\`(\\[=:,;<>]))${literal}(?=$|[/\\\\\\s"'\`)\\]:,;<>]|\\.(?:$|\\s))`).test(text);
+  return withoutPaths(text, [[path, '']]) !== text;
 }
 
 /** @type {import('../index.mjs').Check} */

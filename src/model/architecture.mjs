@@ -3,7 +3,7 @@ import { compareStrings } from '../base/canonical-json.mjs';
 import { globProblem, isPattern, matchAny, matchGlob } from '../base/glob.mjs';
 
 /**
- * @typedef {{ why: string, decided_by?: string, born_from?: string }} Provenance
+ * @typedef {{ why: string, decided_by?: string, failure_commit?: string }} Provenance
  * @typedef {Provenance & { id: string, kind: 'directories' | 'pnpm' | 'tsconfig' | 'uv', root?: 'aggregator' | 'unit', dir?: string, file?: string, glob?: string }} Workspace
  * @typedef {Provenance & { id: string, may_import: string[] }} Layer
  * @typedef {Provenance & { id: string, path: string, kind: string, layer: string, language: string, runtime: string, member_of?: string[], entrypoints?: Record<string, string>, tests?: string[] }} Unit
@@ -242,6 +242,7 @@ export function structureProblems(m, { files, tracked, guardrails }) {
   }
   for (const r of m.registries) {
     if (!r.generator.argv.some((a) => a.includes('{out}'))) fail(`registries/${r.id} generator has no {out} argument, so check cannot regenerate it outside the checkout`);
+    if ((r.prepare ?? []).some((a) => a.includes('{out}'))) fail(`registries/${r.id} prepare has an {out} argument, but a prepare command runs in the checkout before any output directory exists and may write ignored paths only`);
     for (const d of r.after ?? []) if (!registries.has(d)) fail(`registries/${r.id} after names unknown registry ${d}`);
     if ((r.after ?? []).length > 0 && r.inputs === undefined) fail(`registries/${r.id} has "after" but does not say where it reads those outputs`);
   }

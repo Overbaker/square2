@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fingerprint } from '../../src/base/fingerprint.mjs';
-import { isExpired, isOverWideScope, parseApprovals, parseBaseline, parseExceptions, splitByExpiry } from '../../src/model/evidence.mjs';
+import { isExpired, parseApprovals, parseBaseline, parseExceptions, splitByExpiry } from '../../src/model/evidence.mjs';
 import { MODEL_FILES, readModelTexts } from '../../src/model/load.mjs';
 import { ENGINE_ID, EXTERNAL_ID, TODAY, baseModel, modelTexts } from '../support/model-fixture.mjs';
 
@@ -51,7 +51,6 @@ for (const scope of ['**', '*', '**/*', './**', '*/**', '/**']) {
 
 test('a scope that leaves the repository is refused', () => {
   assertInvalid(check([{ ...BASE, scope: 'apps/../x' }]), 'is not a repo-relative glob');
-  assert.equal(isOverWideScope('apps/**'), false);
 });
 
 test('TTL of 120 days over the cap of 90', () => {
@@ -194,11 +193,6 @@ test('approvals: an empty or missing adr is refused', () => {
   const missing = parseApprovals(JSON.stringify({ schema_version: 2, approvals: [withoutAdr] }));
   assert.deepEqual(missing.approvals, []);
   assert.deepEqual(missing.problems, ['/approvals/0 lacks required property "adr"']);
-});
-
-test('isOverWideScope: wildcard-only scopes are too wide; a scope with a literal is not', () => {
-  for (const scope of ['**/?*', '*?', '?*/**', '**', '*', './**']) assert.equal(isOverWideScope(scope), true, scope);
-  for (const scope of ['src/?', 'a/*', '**/x.ts', 'src/**']) assert.equal(isOverWideScope(scope), false, scope);
 });
 
 test('baseline: backslash and absolute paths, control characters and an invalid guardrail id are refused; a good entry is kept', () => {

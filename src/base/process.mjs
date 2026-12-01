@@ -42,10 +42,14 @@ export function isOsError(err) {
 }
 
 /**
- * @typedef {{ code: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string, timedOut?: boolean }} RunResult
- *   timedOut: true when the time limit passed before the program ended
- * @typedef {{ cwd: string, input?: string, timeoutMs?: number, extraEnv?: Record<string, string | undefined>, env?: Record<string, string>, maxBuffer?: number }} RunOptions
- *   input: written to standard input, which is then closed; env: the whole environment of the program, used as given in place of the allow-listed one
+ * @typedef {{ code: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string, timedOut?: boolean, cancelled?: boolean }} RunResult
+ *   timedOut: true when the time limit passed before the program ended; cancelled: true when no
+ *   program was started because `cancelled` of the options held (then code and signal are null and
+ *   both outputs empty)
+ * @typedef {{ cwd: string, input?: string, timeoutMs?: number, extraEnv?: Record<string, string | undefined>, env?: Record<string, string>, maxBuffer?: number, cancelled?: () => boolean }} RunOptions
+ *   input: written to standard input, which is then closed; env: the whole environment of the program, used as given in place of the allow-listed one;
+ *   cancelled: asked right before the program would start (by a bounded runner once it has a place):
+ *   when it returns true, no program starts and the result says `cancelled: true`
  * @typedef {(argv: string[], opts: RunOptions) => Promise<RunResult>} Run
  */
 
@@ -54,6 +58,11 @@ export const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /** How long a program may outlive the first signal of the time limit before it gets SIGKILL. */
 export const KILL_GRACE_MS = 1000;
+
+/** @returns {RunResult} the result of a call whose `cancelled` held: no program was started */
+export function cancelledResult() {
+  return { code: null, signal: null, stdout: '', stderr: '', cancelled: true };
+}
 
 /**
  * Run argv without a shell, with the allow-listed environment. A program that
@@ -69,6 +78,15 @@ export const KILL_GRACE_MS = 1000;
  */
 export function run(argv, opts) {
   if (stopping !== null && !cleanupScope.getStore()) return new Promise(() => {});
+  if (opts.cancelled) {
+    let cancelled;
+    try {
+      cancelled = opts.cancelled() === true;
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    if (cancelled) return Promise.resolve(cancelledResult());
+  }
   const limit = opts.timeoutMs ?? 300_000;
   if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0 || limit > MAX_TIMEOUT_MS) {
     return Promise.reject(new RangeError(`timeoutMs must be a positive number of milliseconds up to ${MAX_TIMEOUT_MS}, not ${String(limit)}`));
@@ -155,12 +173,17 @@ const started = new Set();
 /** @type {NodeJS.Signals | null} */
 let stopping = null;
 const cleanupScope = new AsyncLocalStorage();
+/**
+ * The most rounds of cleanups after a signal: a round runs the cleanups of the guards that were
+ * added since the last one. A cleanup that adds a guard in every round cannot hold the process:
+ * after this many rounds it ends by the signal.
+ */
+export const MAX_CLEANUP_ROUNDS = 64;
+
 /** The signals that onInterrupt handles. */
 const INTERRUPTS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
 
-/**
- * @typedef {(() => void) & { readonly signal: NodeJS.Signals | null, finish: () => Promise<any> }} InterruptGuard
- */
+/** @typedef {(() => void) & { readonly signal: NodeJS.Signals | null, finish: () => Promise<any> }} InterruptGuard */
 
 /**
  * @typedef {object} Guard
@@ -198,20 +221,24 @@ function onSignal(signal) {
   if (stopping !== null) return;
   stopping = signal;
   for (const child of started) stop(child);
-  const taken = guards.splice(0).reverse();
-  for (const g of taken) g.state = 'taken';
   (async () => {
-    for (const g of taken) {
-      try {
-        await cleanupOf(g);
-      } catch {
+    for (let round = 0; ; round++) {
+      const taken = guards.splice(0).reverse();
+      if (taken.length === 0 || round === MAX_CLEANUP_ROUNDS) {
+        for (const s of INTERRUPTS) process.off(s, onSignal);
+        listening = false;
+        process.kill(process.pid, signal);
+        return;
+      }
+      for (const g of taken) g.state = 'taken';
+      for (const g of taken) {
+        try {
+          await cleanupOf(g);
+        } catch {
+        }
       }
     }
-  })().finally(() => {
-    for (const s of INTERRUPTS) process.off(s, onSignal);
-    listening = false;
-    process.kill(process.pid, signal);
-  });
+  })();
 }
 
 /** Take the listeners away once no guard is left, after the event loop had a turn to deliver a waiting signal. */
@@ -228,14 +255,17 @@ function release() {
  * While a piece of work runs: on the first SIGINT, SIGTERM or SIGHUP, stop every program that
  * `run` started outside a cleanup and that still runs (SIGKILL, its pipes closed), run the cleanups
  * of all guards that are active (the newest first, each once; a cleanup may start programs through
- * `run`, and they are never stopped), and end the process by that same signal after the last
- * cleanup ended. Further signals meanwhile are ignored. After the first signal `run` starts no
+ * `run`, and they are never stopped), then the cleanups of the guards that were added meanwhile
+ * (by a cleanup or by work that was still running), round after round, and end the process by that
+ * same signal in the same synchronous step that finds no guard left, or after MAX_CLEANUP_ROUNDS
+ * rounds. Further signals meanwhile are ignored. After the first signal `run` starts no
  * program outside a cleanup. One set of listeners serves every guard; only these listeners are
  * removed, and only after the event loop had a turn in which a waiting signal is delivered.
  * @param {() => unknown} cleanup
  * @returns {InterruptGuard} called: removes the guard without its cleanup; `finish()`: runs the
  * cleanup once while the guard stays active, gives its result and then removes the guard (after a
- * signal it does not settle: the process ends); `signal`: the signal being handled while the guard
+ * signal it does not settle outside a cleanup, because the process ends; inside a cleanup it settles,
+ * so that a cleanup can wait for the cleanup of another guard); `signal`: the signal being handled while the guard
  * is active, or null
  */
 export function onInterrupt(cleanup) {
@@ -257,7 +287,7 @@ export function onInterrupt(cleanup) {
     try {
       return await cleanupOf(guard);
     } finally {
-      if (stopping !== null) await new Promise(() => {});
+      if (stopping !== null && !cleanupScope.getStore()) await new Promise(() => {});
       drop();
     }
   };

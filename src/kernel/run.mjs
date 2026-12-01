@@ -5,10 +5,11 @@ import { ClockError, isIsoDate, today as clockToday } from '../base/clock.mjs';
 import { ToolError, escapeLine, formatDiagnostic } from '../base/diagnostics.mjs';
 import { GitError, listFiles, resolveBase, runGit, snapshotDiff, statusSnapshot } from '../base/git.mjs';
 import { matchGlob } from '../base/glob.mjs';
-import { mapConcurrent, run as processRun } from '../base/process.mjs';
+import { cancelledResult, mapConcurrent, onInterrupt, run as processRun } from '../base/process.mjs';
 import { VERSION } from '../base/version.mjs';
 import { excludesOf, fixtureFiles, gitFailure } from '../checks/engine-util.mjs';
 import { noticeSink, rootLabels, withoutPaths } from '../base/notices.mjs';
+import { REGISTRY_ID, prepareRegistries, preparedProblem } from '../checks/builtin/registries.mjs';
 import { CHECKS } from '../checks/index.mjs';
 import { FIXTURES_DIR, loadModel, modelDigest } from '../model/load.mjs';
 import { classify } from './classify.mjs';
@@ -37,6 +38,9 @@ import { buildReport, decide, outputLines } from './report.mjs';
  * @property {(line: string) => void} [notice] called with each notice as it happens
  * @property {(name: string, pkg: string) => string[]} [resolveBin] for tests: how an engine finds a Node tool
  * @property {ReadonlyArray<[string, string]>} [paths] more paths that notices and lines show by a label (a path and its label)
+ * @property {'model' | 'plan'} [prepare] when the prepare phase of the registries runs: `model`
+ * (the default; check, selftest, baseline) when the model has ARCH-REGISTRY in observe or enforce,
+ * whatever `only` selects; `plan` (replay) only when the plan holds ARCH-REGISTRY
  */
 
 /**
@@ -153,8 +157,12 @@ function endedResult() {
  * A runner that lets at most `limit` programs run at once over every caller. A caller that waits
  * holds no place. After `close` no program starts: a later call and a call that still waits for a
  * place get a result with no exit code and no signal whose standard error is RUN_ENDED, which every
- * caller takes as a failure of the tool. `idle` resolves when no call is left. A limit that is no
- * safe integer of at least 1 is a RangeError.
+ * caller takes as a failure of the tool. A call with a `cancelled` predicate (of its options) asks
+ * it once it has a place, after one turn of the event loop, so that the caller whose program gave
+ * the place back has read that result first; when it holds, the call gives the place back and
+ * starts no program, and it settles with the result of `cancelledResult` (`cancelled: true`, no exit
+ * code, no signal, empty outputs), which a caller tells apart from a program by that field. `idle` resolves when
+ * no call is left. A limit that is no safe integer of at least 1 is a RangeError.
  * @param {Run} inner
  * @param {number} limit
  * @returns {BoundedRun}
@@ -190,6 +198,11 @@ export function boundedRun(inner, limit) {
       if (!go) return endedResult();
       try {
         if (closed) return endedResult();
+        if (opts.cancelled) {
+          await new Promise((/** @type {(value: void) => void} */ turn) => { setImmediate(turn); });
+          if (closed) return endedResult();
+          if (opts.cancelled() === true) return cancelledResult();
+        }
         return await inner(argv, opts);
       } finally {
         release();
@@ -482,13 +495,15 @@ async function selftest(rt, plan) {
  */
 
 /**
- * Every group of the plan runs its check once on the tree; all start together.
+ * Every group of the plan runs its check once on the tree; all start together. The check of the
+ * registries gets the results of the prepare commands that ran before.
  * @param {Runtime} rt
  * @param {Plan} plan
  * @param {string | null} base
+ * @param {CheckContext['prepared']} prepared
  * @returns {Promise<{ outcomes: Outcome[], failed: Set<string>, lines: string[] }>}
  */
-async function runChecks(rt, plan, base) {
+async function runChecks(rt, plan, base, prepared) {
   /** @type {Promise<string[]> | null} */
   let listed = null;
   const files = () => (listed ??= gitStep(() => listFiles(rt.root), 'listing the files of the tree', rt.notice, rt.root));
@@ -496,6 +511,7 @@ async function runChecks(rt, plan, base) {
   const settled = await Promise.allSettled(groups.map(async ([name, guardrails]) => {
     const check = /** @type {Check} */ (CHECKS[name]);
     const ctx = contextOf(rt, { root: rt.root, mode: 'tree', guardrails, files, base }, name);
+    if (name === 'registries' && prepared) ctx.prepared = prepared;
     return outcomeOf(name, guardrails, await check.check(ctx));
   }));
   /** @type {Outcome[]} */
@@ -637,12 +653,35 @@ function checkedToday(value) {
 
 /**
  * The one pipeline of check and selftest. In mode selftest it stops after the self-test and the
- * second snapshot.
+ * second snapshot. An interrupt guard (base/process.mjs) holds while it runs: on SIGINT, SIGTERM or
+ * SIGHUP the programs it started are stopped, the cleanups of the checks run and the process ends
+ * by the signal.
  * @param {CheckOptions} options
  * @param {'check' | 'selftest'} command
  * @returns {Promise<CheckRun>}
  */
 async function pipeline(options, command) {
+  const guard = onInterrupt(() => {});
+  try {
+    return await pipelineRun(options, command, guard);
+  } finally {
+    guard();
+  }
+}
+
+/**
+ * The work of `pipeline`, under its interrupt guard: after a signal it starts no further phase
+ * (prepare, self-test, RUN) and waits for the end of the process.
+ * @param {CheckOptions} options
+ * @param {'check' | 'selftest'} command
+ * @param {import('../base/process.mjs').InterruptGuard} guard
+ * @returns {Promise<CheckRun>}
+ */
+async function pipelineRun(options, command, guard) {
+  /** @returns {Promise<void>} */
+  const halted = async () => {
+    if (guard.signal !== null) await new Promise(() => {});
+  };
   const root = resolve(options.root);
   const today = checkedToday(options.today);
   const concurrency = checkedConcurrency(options.concurrency);
@@ -763,11 +802,20 @@ async function pipeline(options, command) {
   let failed = new Set();
   let ran = false;
   try {
-    const failedSelftest = await selftest(rt, plan);
+    const preparing = options.prepare === 'plan'
+      ? plan.guardrails.some((g) => g.id === REGISTRY_ID)
+      : loaded.guardrails.some((g) => g.id === REGISTRY_ID && (g.state === 'observe' || g.state === 'enforce'));
+    await halted();
+    const prepared = preparing ? await prepareRegistries({ root, model: loaded, run: runFor('registries') }) : undefined;
+    const stopped = preparedProblem(prepared, loaded, notice, command);
+    if (stopped) problems.push(stopped.line);
+    await halted();
+    const failedSelftest = stopped ? [] : await selftest(rt, plan);
     problems.push(...failedSelftest);
-    ran = command === 'check' && failedSelftest.length === 0;
+    ran = command === 'check' && !stopped && failedSelftest.length === 0;
+    await halted();
     if (ran) {
-      const result = await runChecks(rt, plan, base);
+      const result = await runChecks(rt, plan, base, prepared);
       outcomes = result.outcomes;
       failed = result.failed;
       problems.push(...result.lines);
@@ -836,8 +884,10 @@ async function pipeline(options, command) {
 }
 
 /**
- * LOAD, PLAN, RUN, CLASSIFY and REPORT for one work tree. Before the checks the self-test runs
- * every planned engine guardrail on its fixtures; a status snapshot before the self-test and one
+ * LOAD, PLAN, RUN, CLASSIFY and REPORT for one work tree. When the model has ARCH-REGISTRY in
+ * observe or enforce (whatever `only` selects), the prepare commands of the registries run first, one after the other; the first that fails or is
+ * stopped by its time limit ends the run with S2-TOOL (exit 2). Then the self-test runs
+ * every planned engine guardrail on its fixtures, then the checks; a status snapshot before the prepare commands and one
  * after the last program guard the tree. Every list of lines is sorted, so the result does not
  * depend on the order in which checks end, on the order of files or guardrails, or on the
  * concurrency. Nothing is written into the tree.
@@ -849,9 +899,10 @@ export async function runCheck(options) {
 }
 
 /**
- * LOAD, PLAN, the first snapshot, the self-test of every planned engine guardrail and the second
- * snapshot. Exit 0 when every fixture pair behaves; exit 2 with the self-test lines, the model
- * diagnostics or a write into the tree. The work tree itself is not checked.
+ * LOAD, PLAN, the first snapshot, the prepare commands of the registries (when the model has
+ * ARCH-REGISTRY in observe or enforce), the self-test of every planned engine guardrail and the
+ * second snapshot. Exit 0 when every fixture pair behaves; exit 2 with the self-test lines, the
+ * line of a failed prepare command, the model diagnostics or a write into the tree. The work tree itself is not checked.
  * @param {SelftestOptions} options
  * @returns {Promise<SelftestRun>}
  */

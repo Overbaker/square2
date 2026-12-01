@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseKey } from '../../src/issues/publish.mjs';
 import { parseState } from '../../src/issues/state.mjs';
-import { hasMention, parseTarget } from '../../src/review/render.mjs';
+import { parseTarget } from '../../src/review/render.mjs';
 import { codexArgs, extractTar, parseUsage, stripFence } from '../../src/review/run.mjs';
 import { inputId } from '../../src/review/input-id.mjs';
-import { FakeGitHub } from '../support/review-github.mjs';
+import { FakeGitHub, hasMention } from '../support/review-github.mjs';
 import { cleanup, reviewCli, reviewRepo as modelRepo, reviewSettings, tempDir } from '../support/review-repo.mjs';
 
 after(cleanup);

@@ -83,9 +83,7 @@ export function mapEslintOutput(root, stdout, guardrails, excludes, name = (path
   return findings;
 }
 
-/**
- * @param {Guardrail[]} guardrails
- */
+/** @param {Guardrail[]} guardrails */
 function checkRules(guardrails) {
   for (const g of guardrails) {
     const rule = optionsOf(g).rule;

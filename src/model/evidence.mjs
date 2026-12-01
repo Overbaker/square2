@@ -272,19 +272,6 @@ function storedScope(scope) {
 }
 
 /**
- * True when every segment of the raw text is wildcard-only, or when the scope as it is stored
- * compiles and some alternative of it holds no literal character other than `/` and `.`: such a
- * scope matches nearly every path.
- * @param {string} scope
- * @returns {boolean}
- */
-export function isOverWideScope(scope) {
-  if (wildcardOnly(scope)) return true;
-  const stored = storedScope(scope);
-  return stored !== null && globProblem(stored) === null && !globHasLiteral(stored);
-}
-
-/**
  * @param {string} text the text of `.square2/exceptions.json`
  * @param {{ guardrails: ReadonlyArray<{ id: string, state: string }>, today: string, maxTtlDays: number }} opts
  * @returns {{ exceptions: Exception[], problems: string[] }} the valid exceptions, sorted by id

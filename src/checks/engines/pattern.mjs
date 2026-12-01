@@ -53,9 +53,7 @@ function compile(guardrail) {
   return { pattern, flags, absent, message: typeof options.message === 'string' ? options.message : null };
 }
 
-/**
- * One evaluation thread, restarted after a timeout.
- */
+/** One evaluation thread, restarted after a timeout. */
 class Evaluator {
   constructor() {
     /** @type {Worker | null} */

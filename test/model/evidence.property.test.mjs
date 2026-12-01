@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import fc from 'fast-check';
-import { addDays } from '../../src/base/clock.mjs';
+import { addDays } from '../support/dates.mjs';
 import { parseExceptions } from '../../src/model/evidence.mjs';
 import { runExpiryProperty } from '../support/expiry-property.mjs';
 

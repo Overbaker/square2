@@ -8,7 +8,7 @@ import { devNull } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { GitError, git } from '../../src/base/git.mjs';
 import { ToolError } from '../../src/base/diagnostics.mjs';
-import { WORKTREE_LABEL, addWorktree, hidePaths, replacePath, commitsSince, mirrorNodeModules, removeTree, removeWorktree, resolveCommit, stageForce, withTemporaryWorktree } from '../../src/base/git/worktree.mjs';
+import { WORKTREE_LABEL, addWorktree, hidePaths, replacePath, commitsSince, mirrorNodeModules, removeTree, resolveCommit, stageForce, withTemporaryWorktree } from '../../src/base/git/worktree.mjs';
 import { cleanup, createRepo, tempDir } from '../support/model-fixture.mjs';
 import { osError } from '../support/learn-fixture.mjs';
 
@@ -117,18 +117,6 @@ test('mirrorNodeModules links the dependencies of the main checkout into the wor
   }, { mirror: false });
   assert.deepEqual(state(repo), before);
   assert.notEqual(c1, c2);
-});
-
-test('removeWorktree removes a directory whose name starts with "-", with its worktree entry', async () => {
-  const { repo, c1 } = twoCommits();
-  const before = state(repo);
-  const parent = tempDir('square2-dash-');
-  const dir = join(parent, '-tree');
-  await addWorktree(repo.root, dir, c1);
-  assert.equal(existsSync(join(dir, 'src', 'b.ts')), true);
-  await removeWorktree(repo.root, dir);
-  assert.equal(existsSync(dir), false);
-  assert.deepEqual(state(repo), before);
 });
 
 test('a node_modules of the checkout that is a regular file is not linked, and nothing fails', async () => {

@@ -26,13 +26,9 @@ function outside(path) {
  * @property {number} occurrence 0-based index among equal fingerprints, in the order of their lines
  */
 
-/**
- * @typedef {'new' | 'baselined' | 'excepted' | 'advisory'} FindingClass
- */
+/** @typedef {'new' | 'baselined' | 'excepted' | 'advisory'} FindingClass */
 
-/**
- * @typedef {FinalFinding & { class: FindingClass, exception?: string }} Finding
- */
+/** @typedef {FinalFinding & { class: FindingClass, exception?: string }} Finding */
 
 const ENGINE_FAILED = 'S2-ENGINE-FAILED';
 const ENGINE_INSTEAD = 'make the check report a planned guardrail id, a repository-relative POSIX path and a text subject';

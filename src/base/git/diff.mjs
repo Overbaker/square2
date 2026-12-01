@@ -2,18 +2,9 @@ import { Buffer } from 'node:buffer';
 import { git, runGit } from '../git.mjs';
 
 /** Config that a repository or user could set to change diff output. */
-const DIFF_CONFIG = ['-c', 'core.quotePath=false', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'diff.external=', '-c', 'color.diff=false'];
+export const DIFF_CONFIG = Object.freeze(['-c', 'core.quotePath=false', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'diff.external=', '-c', 'color.diff=false']);
 /** Flags every diff passes, whatever the repository configures. */
 export const DIFF_FLAGS = Object.freeze(['--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/']);
-
-/**
- * Pathspecs: `--` then literal paths.
- * @param {{ paths?: string[] }} opts
- * @returns {string[]}
- */
-function pathspecs(opts) {
-  return ['--', ...(opts.paths ?? []).map((p) => `:(literal)${p}`)];
-}
 
 /**
  * @typedef {object} Commit
@@ -23,23 +14,6 @@ function pathspecs(opts) {
  * @property {string} date ISO committer date
  * @property {string} message full commit message
  */
-
-/**
- * `git diff` between two commits (the range diff: an add-then-revert inside
- * the range cancels out). `from === null` diffs against the empty tree.
- * `paths` restricts it to those files.
- * @param {string} dir
- * @param {string | null} from
- * @param {string} to
- * @param {{ unified?: number, paths?: string[] }} [opts]
- * @returns {Promise<string>}
- */
-export async function rangeDiff(dir, from, to, opts = {}) {
-  const base = from ?? (await emptyTree(dir));
-  const unified = opts.unified ?? 3;
-  const extra = unified === 0 ? ['--inter-hunk-context=0'] : [];
-  return git(dir, [...DIFF_CONFIG, 'diff', ...DIFF_FLAGS, `--unified=${unified}`, ...extra, '--find-renames', base, to, ...pathspecs(opts)]);
-}
 
 /**
  * Per-path change status between two commits, rename-aware: new path to
@@ -97,17 +71,6 @@ export async function emptyTree(dir) {
 }
 
 /**
- * Diff of one commit against its first parent (or the empty tree for a root commit).
- * @param {string} dir
- * @param {Commit} commit
- * @param {{ unified?: number }} [opts]
- * @returns {Promise<string>}
- */
-export function commitDiff(dir, commit, opts = {}) {
-  return rangeDiff(dir, commit.parents[0] ?? null, commit.sha, opts);
-}
-
-/**
  * Commits in `(from, to]`, oldest first. `from === null` means all ancestors of `to`.
  * @param {string} dir
  * @param {string | null} from
@@ -141,22 +104,6 @@ export async function commitPaths(dir, commit) {
 }
 
 /**
- * Number of added plus removed lines in a unified diff.
- * @param {string} diff
- * @returns {number}
- */
-export function changedLineCount(diff) {
-  let n = 0;
-  let inHunks = false;
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('diff --git ')) inHunks = false;
-    else if (line.startsWith('@@')) inHunks = true;
-    else if (inHunks && (line.startsWith('+') || line.startsWith('-'))) n++;
-  }
-  return n;
-}
-
-/**
  * @param {string} dir
  * @param {string} rev
  * @returns {Promise<string | null>}
@@ -165,21 +112,6 @@ export async function resolveCommit(dir, rev) {
   if (rev.startsWith('-')) return null;
   const res = await runGit(dir, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
   return res.code === 0 ? res.stdout.trim() : null;
-}
-
-/**
- * One commit's own patch: `git show` against its first parent, or for a
- * merge its `--remerge-diff` (what the merge did beyond a clean automatic
- * merge). Restricted like rangeDiff.
- * @param {string} dir
- * @param {Commit} commit
- * @param {{ unified?: number, paths?: string[] }} [opts]
- * @returns {Promise<string>}
- */
-export async function commitPatch(dir, commit, opts = {}) {
-  const unified = opts.unified ?? 3;
-  const merge = commit.parents.length > 1 ? ['--remerge-diff'] : [];
-  return git(dir, [...DIFF_CONFIG, 'show', '--format=', ...merge, ...DIFF_FLAGS, `--unified=${unified}`, '--find-renames', commit.sha, ...pathspecs(opts)]);
 }
 
 /**

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import fc from 'fast-check';
-import { addDays, today } from '../../src/base/clock.mjs';
+import { today } from '../../src/base/clock.mjs';
+import { addDays } from './dates.mjs';
 import { isExpired, parseExceptions, splitByExpiry } from '../../src/model/evidence.mjs';
 
 const DAY = 86_400_000;

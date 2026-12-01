@@ -5,6 +5,15 @@
  */
 
 /**
+ * True when the text would mention someone on GitHub.
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function hasMention(text) {
+  return /(^|[^A-Za-z0-9_`\u200b])@[A-Za-z0-9]/.test(text);
+}
+
+/**
  * @typedef {{ number: number, title: string, body: string, state: 'open' | 'closed', state_reason: string | null, labels: string[], comments: { id: number, body: string, author?: string }[], pull_request?: boolean, author?: string }} FakeIssue
  */
 

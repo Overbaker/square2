@@ -283,6 +283,11 @@ below), and one digest for all of them.
    }
    ```
 
+   Each record shows where it comes from with `why` and `decided_by`. A record made against a
+   defect can name, in place of `decided_by` or beside it, the commit of that defect:
+   `"failure_commit": "<sha>"`, an ancestor of HEAD. The check then needs the full history: in a
+   shallow clone it stops with `[S2-HISTORY]`.
+
 2. Set `"enforcement_file": "AGENTS.md"` in the policy, and add two marker lines to that tracked
    file: a line with `block_begin` and the block id `enforcement`, and a line with `block_end` and
    the same id. A marker line may stand inside a comment:

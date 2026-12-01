@@ -42,15 +42,6 @@ export function daysBetween(from, to) {
 }
 
 /**
- * @param {string} date
- * @param {number} days
- * @returns {string}
- */
-export function addDays(date, days) {
-  return new Date((epochDay(date) + days) * DAY_MS).toISOString().slice(0, 10);
-}
-
-/**
  * @param {Date} instant
  * @returns {string} the UTC calendar date of the instant
  */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { addDays } from '../../src/base/clock.mjs';
+import { addDays } from '../support/dates.mjs';
 import { baselineText, classify, grow, shrink } from '../../src/kernel/classify.mjs';
 import { finalizeFindings } from '../../src/kernel/finding.mjs';
 import { decide } from '../../src/kernel/report.mjs';

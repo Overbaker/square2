@@ -232,7 +232,7 @@ const BREAKS = {
     top('src/kernel/plan.mjs', `import { matchesGlob as mg,${namesOf(290, 'u').slice(2, -2)}} from "node:path";`),
     top('src/kernel/plan.mjs', `import {${namesOf(290, 'v').slice(2, -2)}, globSync } from 'node:fs';`),
     top('src/kernel/plan.mjs', `import { glob as gg,${namesOf(290, 'w').slice(2, -2)}} from "node:fs/promises";`),
-    ['src/base/git/diff.mjs', (t) => t.replace('`:(literal)${p}`', '`:(exclude,glob)${p}`')],
+    ['src/review/prepare.mjs', (t) => t.replace('`:(literal)${p}`', '`:(exclude,glob)${p}`')],
     top('src/kernel/plan.mjs', "const p1 = ':(glob)src/**';"),
     top('src/kernel/plan.mjs', "const p2 = ':(top,glob)src/**';"),
     top('src/kernel/plan.mjs', "const p3 = ':(attr:text,glob)src/**';"),

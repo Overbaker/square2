@@ -391,7 +391,7 @@
       }
     },
     "architecture": {
-      "description": "The structure of the repository: .square2/architecture.json. Every entry says why it exists and where it was decided (decided_by: an anchor inside one of the globs of policy.anchors) or which defect it was born from (born_from: a commit).",
+      "description": "The structure of the repository: .square2/architecture.json. Every entry says why it exists and where it was decided (decided_by: an anchor inside one of the globs of policy.anchors) or which defect it was born from (failure_commit: a commit).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -771,7 +771,7 @@
         },
         {
           "required": [
-            "born_from"
+            "failure_commit"
           ]
         }
       ]
@@ -815,7 +815,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         },
         "root": {
@@ -938,7 +938,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         }
       },
@@ -1016,7 +1016,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         },
         "tests": {
@@ -1074,7 +1074,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         }
       },
@@ -1115,7 +1115,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         },
         "owner": {
@@ -1159,7 +1159,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         },
         "extension": {
@@ -1229,7 +1229,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         }
       },
@@ -1306,7 +1306,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         }
       },
@@ -1359,7 +1359,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         },
         "prefix_pattern": {
@@ -1436,7 +1436,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         },
         "test_files": {
@@ -1483,7 +1483,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         }
       },
@@ -1579,7 +1579,7 @@
         "decided_by": {
           "$ref": "#/$defs/anchor"
         },
-        "born_from": {
+        "failure_commit": {
           "$ref": "#/$defs/sha"
         }
       },

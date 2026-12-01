@@ -84,7 +84,10 @@ async function commitOf(root, rev, side) {
 }
 
 /**
- * The tree hash of the running copy must equal the lock of the base, when the base has one.
+ * The tree hash of the running copy must equal the lock of the base, when the base has one. It runs
+ * only for a base with a model: a base without `.square2/policy.json` is an adoption before any
+ * other check of the base, whatever lock it holds (a repository that adopts this version over an
+ * older tool).
  * @param {string} root
  * @param {string} baseSha
  * @param {string} toolRoot
@@ -248,7 +251,6 @@ async function judge(options, seen, roots, cannot) {
     const paths = merged.paths.length > 0 ? ` (${merged.paths.join(', ')})` : '';
     throw new ToolError('S2-JUDGE', `the head ${short(headSha)} does not merge cleanly into the base ${short(baseSha)}${paths}`, mergeInstead);
   }
-  await checkVendor(root, baseSha, toolRoot);
   const baseTree = await treeOf(root, baseSha);
   /** @type {PolicyVerdict} */
   const verdict = { base: baseSha, head: headSha, merged_tree: merged.tree, adoption: false, changes: [], digest: null, approval: null };
@@ -261,6 +263,7 @@ async function judge(options, seen, roots, cannot) {
     const line = formatDiagnostic('S2-ADOPTION', `the base ${short(baseSha)} has no ${MODEL_FILES.policy}, so there is nothing to weaken`, 'review the new model by hand; from the next change on, the judge compares with it');
     return { exitCode: EXIT_OK, stdout: text([line]), stderr: text([notice]), ...tail, policy: { ...verdict, adoption: true } };
   }
+  await checkVendor(root, baseSha, toolRoot);
   if (baseModel.model.diagnostics.length > 0) {
     return cannot([`square2 judge: the model of the base ${short(baseSha)} is invalid, so the judge has nothing to compare with`, ...baseModel.model.diagnostics]);
   }

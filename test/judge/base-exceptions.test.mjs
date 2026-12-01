@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays } from '../../src/base/clock.mjs';
+import { addDays } from '../support/dates.mjs';
 import { fingerprint } from '../../src/base/fingerprint.mjs';
 import { formatModelFile } from '../../src/model/load.mjs';
 import { ENGINE_ID, TODAY, cleanup, createRepo } from '../support/model-fixture.mjs';

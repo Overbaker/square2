@@ -4,9 +4,7 @@ import { dataOnStdout, internalErrorLine, main } from '../src/cli/main.mjs';
 const argv = process.argv.slice(2);
 const dataCommand = dataOnStdout(argv, null);
 
-/**
- * @typedef {{ name: string, stream: NodeJS.WriteStream, stopped: boolean }} Out
- */
+/** @typedef {{ name: string, stream: NodeJS.WriteStream, stopped: boolean }} Out */
 /** @type {Out} */
 const stdout = { name: 'standard output', stream: process.stdout, stopped: false };
 /** @type {Out} */

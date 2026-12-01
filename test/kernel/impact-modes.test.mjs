@@ -15,7 +15,7 @@ const ALL = ['first', 'second', 'third'];
 test('a shallow clone whose model needs the history selects all journeys of the work tree', async () => {
   const repo = impactRepo();
   const first = repo.git(['rev-parse', 'HEAD']);
-  repo.editArch((a) => { a.units.find((/** @type {any} */ u) => u.id === 'unit-app').born_from = first; });
+  repo.editArch((a) => { a.units.find((/** @type {any} */ u) => u.id === 'unit-app').failure_commit = first; });
   repo.commit('born from');
   const clone = join(tempDir('square2-impact-clone-'), 'clone');
   git(tempDir('square2-impact-cwd-'), ['clone', '-q', '--depth', '1', `file://${repo.root}`, clone]);

@@ -13,7 +13,7 @@ import { promptDigest } from '../../src/review/prompt-digest.mjs';
 import { RANGE_MARKER, buildCandidatePrompt, buildPrompt, fenceFor, promptPrefix } from '../../src/review/prompt.mjs';
 import { findingKey, normalizeTitle, stageProblem, validateReview } from '../../src/review/validate.mjs';
 import { looksSecret } from '../../src/base/secrets.mjs';
-import { estimateCost, parseTarget, renderDigest, renderReviewIssue, renderStepSummary, sanitize, SecretError, targetMarker } from '../../src/review/render.mjs';
+import { estimateCost, parseTarget, renderDigest, renderReviewIssue, renderStepSummary, escapeMd as sanitize, SecretError, targetMarker } from '../../src/review/render.mjs';
 import { buildResolutionPrompts, parseResolution, resolutionActions } from '../../src/review/resolution.mjs';
 import { detectLanguage, loadPolicy, prepare, prepareReview, rangeStart, reviewConfig } from '../../src/review/prepare.mjs';
 import { validateCandidate } from '../../src/learn/candidate.mjs';

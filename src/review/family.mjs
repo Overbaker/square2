@@ -10,9 +10,7 @@ export const DEFAULT_FAMILIES = Object.freeze([
 /** Trailers whose values name the writers of a commit, unless configured otherwise. */
 export const DEFAULT_AUTHOR_TRAILERS = Object.freeze(['Co-Authored-By']);
 
-/**
- * @typedef {{ family: string, provider?: string, model: string }} Reviewer
- */
+/** @typedef {{ family: string, provider?: string, model: string }} Reviewer */
 
 /**
  * Model family of a `Co-Authored-By` value, or null for humans and unknown tools.

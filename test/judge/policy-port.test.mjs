@@ -41,7 +41,7 @@ test('schema distinguishes permissions, obligations, ordered commands and descri
     ['keyed patterns', (m) => { m.architecture.generated_marker.patterns[0].files = []; }, true],
     ['reordered patterns', (m) => { m.architecture.generated_marker.patterns.reverse(); }, false],
     ['checkout', (m) => { m.architecture.registries[1].inputs = 'checkout'; }, true],
-    ['added evidence', (m) => { m.architecture.units[0].born_from = '1234567'; }, false],
+    ['added evidence', (m) => { m.architecture.units[0].failure_commit = '1234567'; }, false],
     ['larger window', (m) => { m.architecture.generated_marker.lines++; }, false],
     ['smaller window', (m) => { m.architecture.generated_marker.lines--; }, true],
     ['activation', (m) => { m.architecture.journeys.status = 'active'; }, false, (m) => { m.architecture.journeys.status = 'planned'; }],

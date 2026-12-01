@@ -1,4 +1,4 @@
-import { sha256Hex } from '../base/fingerprint.mjs';
+import { normalizeSubject, sha256Hex } from '../base/fingerprint.mjs';
 import { isChangedLine } from './changed-lines.mjs';
 
 export const SEVERITIES = Object.freeze(['Blocker', 'Major', 'Minor', 'Nit']);
@@ -21,9 +21,7 @@ export const MAX_QUESTIONS = 4;
  * @property {string} [commit] per-commit anchoring (calls mode): the commit whose patch shows the line
  */
 
-/**
- * @typedef {Finding & { group: string, key: string }} KeyedFinding
- */
+/** @typedef {Finding & { group: string, key: string }} KeyedFinding */
 
 /**
  * @typedef {object} Validated
@@ -38,12 +36,11 @@ export const MAX_QUESTIONS = 4;
  */
 
 /**
- * Title normalisation for the finding key: NFC, whitespace collapsed, trimmed, lowercase.
  * @param {string} title
- * @returns {string}
+ * @returns {string} the title for the finding key: normalizeSubject, then lowercase
  */
 export function normalizeTitle(title) {
-  return title.normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase();
+  return normalizeSubject(title).toLowerCase();
 }
 
 /**
@@ -132,7 +129,7 @@ function finding(v, label) {
 }
 
 /**
- * Stage consistency of one group (P13). Returns an error message or null.
+ * Stage consistency of one group. Returns an error message or null.
  * Approach is reviewed iff requirement passed; code is reviewed iff both
  * passed; a skipped stage has no evidence and a skipped code stage no
  * findings; a pass/needs_changes decision on requirement or approach needs
@@ -165,7 +162,7 @@ const RANK = /** @type {Record<string, number>} */ ({ Blocker: 0, Major: 1, Mino
  * stage consistency, the caps, and anchor findings to the changed lines.
  * Any problem invalidates the whole output (`review-error`, publish
  * nothing). A group that fails its requirement or approach only skips its
- * own code stage; other groups' findings are kept (P22).
+ * own code stage; other groups' findings are kept.
  * @param {string | unknown} raw model output (JSON text or parsed)
  * Groups whose diff was not shown (`shown: false`, over the input budget)
  * may be omitted, or present with every stage `not_reviewed` and no

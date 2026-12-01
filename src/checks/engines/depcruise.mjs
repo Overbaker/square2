@@ -1,7 +1,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, globRoots, newToken, nodeBin, noticeProgram, optionsOf, relativeToRoot, ruleSelector, start, tokenLine, toolVersion } from '../engine-util.mjs';
+import { mapConcurrent, onInterrupt } from '../../base/process.mjs';
+import { noticeLabels, noticeSink } from '../../base/notices.mjs';
+import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, globRoots, newToken, nodeBin, noticeGroup, noticeProgram, optionsOf, relativeToRoot, ruleSelector, start, tokenLine, toolVersion } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').Guardrail} Guardrail */
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
@@ -287,17 +289,17 @@ async function readConfig(ctx, config) {
 }
 
 /**
- * A temporary config that extends the repository's and pins `tsConfig` to an
+ * Write a temporary config that extends the repository's and pins `tsConfig` to an
  * absolute file, so the cruise can run with its working directory in any tree
  * (fixtures, worktrees) while `from.path` anchors stay relative to that tree.
  * The tsconfig is taken from the checked tree when it has one, else from the
  * repository root.
+ * @param {string} path the file to write, in the temporary directory of the call
  * @param {string} config
  * @param {Record<string, any> | null} ts
  * @param {string} root
- * @returns {{ path: string, dispose: () => void }}
  */
-function wrapperConfig(config, ts, root) {
+function writeWrapper(path, config, ts, root) {
   /** @type {Record<string, unknown>} */
   const options = {};
   if (ts && typeof ts.fileName === 'string') {
@@ -305,14 +307,17 @@ function wrapperConfig(config, ts, root) {
     const inRepo = isAbsolute(ts.fileName) ? ts.fileName : join(dirname(config), ts.fileName);
     options.tsConfig = { ...ts, fileName: existsSync(inRoot) ? inRoot : inRepo };
   }
-  const dir = mkdtempSync(join(tmpdir(), 'square2-depcruise-'));
-  const path = join(dir, 'wrapper.cjs');
   writeFileSync(path, `module.exports = ${JSON.stringify({ extends: config, options })};\n`);
-  return { path, dispose: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 /**
- * One read of the configuration for all targets; one cruise for each target, in its tree.
+ * One read of the configuration for all targets; one cruise for each target, in its tree, in the
+ * order of the targets with at most as many at once as the machine has processors (and as `run`
+ * lets through). A target does not start after an earlier one failed, also when it already waits for
+ * a place of `run` (its `cancelled` option holds then). The wrapper configurations
+ * lie in one temporary directory of the call, removed at its end and on an interrupt. The notices of
+ * each cruise are kept in their groups and given in the order of the targets; the results and the
+ * error are those of the targets in their order.
  * @param {import('../index.mjs').CheckContext} context
  * @param {import('../index.mjs').CheckTarget[]} given
  * @returns {Promise<import('../index.mjs').CheckResult[]>}
@@ -334,33 +339,69 @@ async function checkMany(context, given) {
       throw engineFailed(`guardrail ${g.id} sets match_specifier and the dependency-cruiser config has no forbidden rule named ${name}`, `add a forbidden rule named ${name} to the dependency-cruiser config itself (not through extends), or set options.rule of the guardrail to its name`);
     }
   }
-  /** @type {import('../index.mjs').CheckResult[]} */
-  const results = [];
-  for (const [i, target] of targets.entries()) {
-    const roots = rootsOf[i];
-    if (roots.length === 0) {
-      results.push({ findings: [], version, unknown: [] });
-      continue;
-    }
-    const wrapper = wrapperConfig(config, tsConfig, target.root);
-    try {
-      const shownRoots = [ctx.model.root, target.root];
-      const res = await start(ctx.run, [...bin, '--config', wrapper.path, '--output-type', 'json', '--', ...roots], { cwd: target.root }, { label: 'dependency-cruiser', notice: ctx.notice, roots: shownRoots });
-      if (res.stdout.trim() === '') {
-        noticeProgram(ctx.notice, 'dependency-cruiser', res, shownRoots);
-        throw engineFailed(`dependency-cruiser exited ${res.code} without output`, 'run dependency-cruiser on its own and fix the error that its notices show');
+  const dir = mkdtempSync(join(tmpdir(), 'square2-depcruise-'));
+  const remove = () => rmSync(dir, { recursive: true, force: true });
+  const guard = onInterrupt(remove);
+  /** @type {Array<{ groups: string[][], ok: boolean, result?: import('../index.mjs').CheckResult, error?: unknown }>} */
+  let outcomes;
+  try {
+    let failedAt = Infinity;
+    outcomes = await mapConcurrent([...targets.keys()], async (i) => {
+      /** @type {string[][]} */
+      const groups = [];
+      if (i > failedAt) return { groups, ok: false };
+      const notice = noticeSink((/** @type {string} */ line) => { groups.push([line]); }, { group: (lines) => { groups.push(lines); }, labels: noticeLabels(ctx.notice) });
+      try {
+        const target = /** @type {import('../index.mjs').CheckTarget} */ (targets[i]);
+        return { groups, ok: true, result: await cruise(ctx, target, /** @type {string[]} */ (rootsOf[i]), { bin, config, tsConfig, forbidden, excludes, version, notice, wrapper: join(dir, `wrapper-${i}.cjs`), cancelled: () => i > failedAt }) };
+      } catch (error) {
+        failedAt = Math.min(failedAt, i);
+        return { groups, ok: false, error };
       }
-      /** @param {string} message @param {string} instead */
-      const unreadable = (message, instead) => {
-        noticeProgram(ctx.notice, 'dependency-cruiser', res, shownRoots);
-        return engineFailed(message === 'dependency-cruiser did not print JSON' && res.code !== 0 ? `${message} (it exited ${res.code})` : message, instead);
-      };
-      results.push({ findings: mapDepcruiseOutput(target.root, res.stdout, target.guardrails, excludes, forbidden, unreadable), version, unknown: [] });
+    }, Math.max(1, availableParallelism()));
+  } finally {
+    try {
+      remove();
     } finally {
-      wrapper.dispose();
+      guard();
     }
   }
+  /** @type {import('../index.mjs').CheckResult[]} */
+  const results = [];
+  for (const o of outcomes) {
+    for (const g of o.groups) noticeGroup(ctx.notice, g);
+    if (!o.ok || !o.result) throw o.error;
+    results.push(o.result);
+  }
   return results;
+}
+
+/**
+ * One cruise of one target in its tree, with its own wrapper configuration, written when it starts.
+ * @param {import('../index.mjs').CheckContext} ctx
+ * @param {import('../index.mjs').CheckTarget} target
+ * @param {string[]} roots
+ * @param {{ bin: string[], config: string, tsConfig: Record<string, any> | null, forbidden: CruiseRule[], excludes: string[], version: string, notice: (line: string) => void, wrapper: string, cancelled: () => boolean }} how
+ *   cancelled: given to `run`, which starts no program when it holds (an earlier target failed); the
+ *   outcome of such a cruise is never read, because the call throws the error of the earlier target
+ * @returns {Promise<import('../index.mjs').CheckResult>}
+ */
+async function cruise(ctx, target, roots, how) {
+  const { bin, config, tsConfig, forbidden, excludes, version, notice, wrapper, cancelled } = how;
+  if (roots.length === 0) return { findings: [], version, unknown: [] };
+  writeWrapper(wrapper, config, tsConfig, target.root);
+  const shownRoots = [ctx.model.root, target.root];
+  const res = await start(ctx.run, [...bin, '--config', wrapper, '--output-type', 'json', '--', ...roots], { cwd: target.root, cancelled }, { label: 'dependency-cruiser', notice, roots: shownRoots });
+  if (res.stdout.trim() === '') {
+    noticeProgram(notice, 'dependency-cruiser', res, shownRoots);
+    throw engineFailed(`dependency-cruiser exited ${res.code} without output`, 'run dependency-cruiser on its own and fix the error that its notices show');
+  }
+  /** @param {string} message @param {string} instead */
+  const unreadable = (message, instead) => {
+    noticeProgram(notice, 'dependency-cruiser', res, shownRoots);
+    return engineFailed(message === 'dependency-cruiser did not print JSON' && res.code !== 0 ? `${message} (it exited ${res.code})` : message, instead);
+  };
+  return { findings: mapDepcruiseOutput(target.root, res.stdout, target.guardrails, excludes, forbidden, unreadable), version, unknown: [] };
 }
 
 /** @type {import('../index.mjs').Check} */

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareStrings } from '../base/canonical-json.mjs';
 import { ClockError, today as clockToday } from '../base/clock.mjs';
 import { ToolError, escapeLine, formatDiagnostic, formatFinding } from '../base/diagnostics.mjs';
-import { GitError, listFiles, runGit } from '../base/git.mjs';
+import { GitError, isDirectory, listFiles, runGit } from '../base/git.mjs';
 import { resolveCommit } from '../base/git/diff.mjs';
 import { globProblem } from '../base/glob.mjs';
 import { pathLabels, withoutPaths as withoutMachinePaths } from '../base/notices.mjs';
@@ -649,19 +649,6 @@ function checkArguments(args) {
   const format = args.values.get('--format');
   if (format !== undefined && format !== 'github') throw usage(`--format ${JSON.stringify(format)} is not known`, 'pass --format github, or leave the option out');
   onlyOf(args.values.get('--only'));
-}
-
-/**
- * @param {string} path
- * @returns {boolean} whether the path is a directory (a link to one counts)
- */
-function isDirectory(path) {
-  try {
-    return statSync(path).isDirectory();
-  } catch (e) {
-    if (!isOsError(e)) throw e;
-    return false;
-  }
 }
 
 /** The most links that the place of a written path may lead through. */

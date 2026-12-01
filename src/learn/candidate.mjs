@@ -9,7 +9,6 @@ import { readCandidateJson, readFixtures, recordProblems, recordTexts, replay as
 /** @typedef {import('../model/guardrails.mjs').Guardrail} Guardrail */
 /** @typedef {import('./replay.mjs').ReplayResult} ReplayResult */
 
-/** The one state of a candidate guardrail. */
 export const CANDIDATE_STATE = 'proposed';
 
 /**

@@ -75,13 +75,19 @@ test('structure: references, duplicates and order', async () => {
     [(a) => { a.workspaces.push({ id: 'tools', kind: 'directories', glob: 'gen', root: 'unit', why: 'x', decided_by: LAYOUT }); }, 'workspaces/tools is of kind directories, and only a workspace of kind pnpm or uv declares root'],
     [(a) => { a.workspaces[0].root = 'both'; }, '/workspaces/0/root must be one of'],
     [(a) => { a.layers[0].decided_by = `${ANCHORS}#no-such-id`; }, 'layers/lib decided_by names #no-such-id, but docs/decisions.md has no line <a id="no-such-id"></a>'],
-    [(a) => { a.layers[0].born_from = 'deadbeefdeadbeef'; }, 'layers/lib born_from commit deadbeefdeadbeef does not resolve in the history of HEAD'],
+    [(a) => { a.layers[0].failure_commit = 'deadbeefdeadbeef'; }, 'layers/lib failure_commit commit deadbeefdeadbeef does not resolve in the history of HEAD'],
     [(a) => { a.generated_marker.prospective = ['**/*_gen.*']; }, 'generated_marker prospective "**/*_gen.*" is no glob of the patterns files or names'],
     [(a) => { a.generated_marker.names = ['**/*_generated.*']; }, 'generated_marker selector "**/*_generated.*" matches no file'],
     [(a) => { a.integration_branch = 'main'; }, '/integration_branch is not an allowed property'],
     [(a) => { a.guardrails = {}; }, '/guardrails is not an allowed property'],
   ];
   for (const [edit, expected] of variants) assertLine(await diagnosticsOf(edit), expected);
+});
+
+test('the old provenance key born_from is an unknown key, as every unknown key is', async () => {
+  const lines = await diagnosticsOf((a) => { a.layers[0].born_from = 'deadbeefdeadbeef'; });
+  assertLine(lines, '/layers/0/born_from is not an allowed property');
+  assert.ok(lines.every((l) => l.startsWith('[S2-MODEL] ')), lines.join('\n'));
 });
 
 test('records out of order in the architecture are not canonical', async () => {

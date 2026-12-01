@@ -28,7 +28,7 @@ const POINTER = /^\s*\^+\s*$/;
  * @param {string} path
  * @returns {string} the real path when it exists, else the absolute path
  */
-function real(path) {
+export function realRoot(path) {
   const abs = resolve(path);
   try {
     return realpathSync.native(abs);
@@ -70,7 +70,7 @@ function labelled(wanted) {
   const pairs = [];
   for (const [path, label] of wanted) {
     if (typeof path !== 'string' || path === '') continue;
-    for (const abs of [resolve(path), real(path)]) {
+    for (const abs of [resolve(path), realRoot(path)]) {
       if (abs === '/' || abs === win32.parse(abs).root || pairs.some(([a]) => a === abs)) continue;
       pairs.push([abs, label]);
     }

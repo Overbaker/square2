@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { canonicalDocument, canonicalStringify, compareStrings } from '../base/canonical-json.mjs';
+import { canonicalStringify, compareStrings, sortedUnique } from '../base/canonical-json.mjs';
 import { EXIT_CANNOT_RUN, EXIT_FINDINGS, EXIT_OK, ToolError, escapeLine, formatDiagnostic, formatFinding } from '../base/diagnostics.mjs';
 import { validate } from '../base/schema.mjs';
 import { compareFindings } from './finding.mjs';
@@ -142,14 +142,6 @@ function reportFinding(f) {
   };
   if (f.class === 'excepted' && f.exception !== undefined) out.exception = f.exception;
   return out;
-}
-
-/**
- * @param {readonly string[]} list
- * @returns {string[]}
- */
-function sortedUnique(list) {
-  return [...new Set(list)].sort(compareStrings);
 }
 
 /**
@@ -317,14 +309,8 @@ function assemble(input) {
   };
 }
 
-/**
- * Canonical JSON: sorted keys, two-space indentation, one final newline.
- * @param {Record<string, unknown>} report
- * @returns {string}
- */
-export function serializeReport(report) {
-  return canonicalDocument(report);
-}
+/** Canonical JSON of a report: sorted keys, two-space indentation, one final newline. */
+export { canonicalDocument as serializeReport } from '../base/canonical-json.mjs';
 
 /**
  * @param {string} s
@@ -382,7 +368,6 @@ function mdCell(s) {
 }
 
 /**
- * A Markdown step summary.
  * @param {{ exitCode: number, stats: Record<string, GuardrailStats>, lines: readonly string[] }} input
  * @returns {string}
  */

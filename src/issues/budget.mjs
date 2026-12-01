@@ -35,14 +35,6 @@ export function billedMinutes(start, end) {
 }
 
 /**
- * Jobs per run, by workflow file, unless `budget.jobs` says otherwise: 1.
- * The square² workflows run their jobs one after another, so a run's wall
- * time (updated_at - run_started_at) is about its billed time. A workflow
- * whose jobs run in parallel should set its job count.
- */
-export const DEFAULT_JOBS = Object.freeze({});
-
-/**
  * Workflow file name of a run (`.github/workflows/<name>`, an `@ref` suffix ignored).
  * @param {{ path?: string | null }} run
  * @returns {string | null}
@@ -63,7 +55,7 @@ export function workflowFile(run) {
 export async function monthToDateMinutes(a) {
   const { monthStart } = monthOf(a.now);
   const startMs = Date.parse(`${monthStart}T00:00:00Z`);
-  const jobs = /** @type {Record<string, number>} */ ({ ...DEFAULT_JOBS, ...(a.jobs ?? {}) });
+  const jobs = a.jobs ?? {};
   const wanted = new Set(a.workflows);
   let total = 0;
   for (const run of await a.gh.listRuns(monthStart)) {
@@ -83,12 +75,7 @@ export async function monthToDateMinutes(a) {
  */
 export function budgetConfig(raw) {
   const b = /** @type {any} */ (raw.budget);
-  const monthly = b && Number.isFinite(b.monthly_minutes) && b.monthly_minutes > 0 ? Number(b.monthly_minutes) : DEFAULT_MONTHLY_MINUTES;
-  const workflows = b && Array.isArray(b.workflows) && b.workflows.every((/** @type {unknown} */ w) => typeof w === 'string') && b.workflows.length > 0 ? b.workflows : [...DEFAULT_WORKFLOWS];
-  /** @type {Record<string, number>} */
-  const jobs = {};
-  if (b && b.jobs && typeof b.jobs === 'object') for (const [k, v] of Object.entries(b.jobs)) if (Number.isInteger(v) && Number(v) > 0) jobs[k] = Number(v);
-  return { monthly, workflows, jobs };
+  return { monthly: b?.monthly_minutes ?? DEFAULT_MONTHLY_MINUTES, workflows: b?.workflows ?? [...DEFAULT_WORKFLOWS], jobs: { ...b?.jobs } };
 }
 
 /**

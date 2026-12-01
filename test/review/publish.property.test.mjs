@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { sha256Hex } from '../../src/base/fingerprint.mjs';
-import { hasMention } from '../../src/review/render.mjs';
 import { createGitHub } from '../../src/issues/github.mjs';
 import { GATE_LABEL, REVIEW_LABEL, gateItems, parseKey, publish, reviewItems } from '../../src/issues/publish.mjs';
 import { findingMarker } from '../../src/review/render.mjs';
@@ -11,7 +10,7 @@ import { writeRunArtifacts } from '../support/review-artifacts.mjs';
 import { findingKey as reviewKey } from '../../src/review/validate.mjs';
 import { StateIssue, parseState } from '../../src/issues/state.mjs';
 import { checkReport, cleanup, reportFinding, reviewCli, reviewPolicy, reviewRepo, reviewSettings, writeModelFile } from '../support/review-repo.mjs';
-import { FakeGitHub } from '../support/review-github.mjs';
+import { FakeGitHub, hasMention } from '../support/review-github.mjs';
 
 after(cleanup);
 

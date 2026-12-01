@@ -13,9 +13,7 @@ import { fenced, renderTemplate } from './prompt.mjs';
  * @property {string} enclosing_symbol
  */
 
-/**
- * @typedef {{ status: 'present' | 'resolved', evidence: string[], resolving_commit: string | null }} ResolutionAnswer
- */
+/** @typedef {{ status: 'present' | 'resolved', evidence: string[], resolving_commit: string | null }} ResolutionAnswer */
 
 /**
  * Per-issue resolution prompts for open findings whose anchored file changed

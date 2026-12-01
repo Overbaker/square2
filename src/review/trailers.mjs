@@ -1,9 +1,7 @@
 import { validChangeId } from './group.mjs';
 import { REDACTED, commitTextSecret } from './render.mjs';
 
-/**
- * @typedef {{ key: string, value: string }} Trailer
- */
+/** @typedef {{ key: string, value: string }} Trailer */
 
 const TRAILER = /^([A-Za-z0-9][A-Za-z0-9-]*)\s*:\s*(.+)$/;
 
@@ -28,15 +26,6 @@ export function parseTrailers(message) {
     if (m) out.push({ key: m[1], value: m[2].trim() });
   }
   return out;
-}
-
-/**
- * `Co-Authored-By` values (key compared case-insensitively).
- * @param {string} message
- * @returns {string[]}
- */
-export function coAuthors(message) {
-  return parseTrailers(message).filter((t) => t.key.toLowerCase() === 'co-authored-by').map((t) => t.value);
 }
 
 /**

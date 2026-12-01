@@ -102,9 +102,7 @@ export function buildPrompt(ctx) {
   return { prefix: promptPrefix(ctx.policy), suffix: `${suffix}\n` };
 }
 
-/**
- * @typedef {{ path: string, added: number, removed: number, partial?: boolean }} FileStat
- */
+/** @typedef {{ path: string, added: number, removed: number, partial?: boolean }} FileStat */
 
 /**
  * One call of a heavy range: the shared prefix, then a suffix with the range

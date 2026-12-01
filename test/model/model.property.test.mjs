@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { BUILTIN_IDS, ENGINES, EXTERNAL_RUNNERS, STATES } from '../../src/model/guardrails.mjs';
+import { BUILTIN_IDS, ENGINES, STATES } from '../../src/model/guardrails.mjs';
 import { MODEL_FILES, formatModelFile, modelDigest, readModelTexts } from '../../src/model/load.mjs';
 
 const TODAY = '2026-11-30';
@@ -47,7 +47,7 @@ const externalGuardrail = fc.record({
   id: engineId.map((id) => `ext-${id}`),
   kind: fc.constant('external'),
   ...common,
-  check: fc.record({ external: fc.constantFrom(...EXTERNAL_RUNNERS), command: text }, { requiredKeys: ['external'] }),
+  check: fc.record({ external: fc.constantFrom('build', 'process', 'prose', 'review', 'test', 'type'), command: text }, { requiredKeys: ['external'] }),
   ...optionalTexts,
 }, { requiredKeys: ['id', 'kind', 'state', 'layer', 'class', 'level', 'owner', 'law', 'proof', 'check'] });
 

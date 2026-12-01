@@ -29,7 +29,6 @@ import { CommandError, apiGitOps, github, modelOf, printResult, publishSettings,
 /** @typedef {import('./publish-cmd.mjs').GitOps} GitOps */
 /** @typedef {import('./publish-cmd.mjs').Invocation} Invocation */
 
-/** The options of each subcommand of `review`. */
 export const REVIEW_OPTIONS = /** @type {Readonly<Record<'prepare' | 'run' | 'validate' | 'publish' | 'guard-env', import('./publish-cmd.mjs').OptionTypes>>} */ (Object.freeze({
   prepare: { branch: { type: 'string' }, out: { type: 'string' }, pr: { type: 'string' }, base: { type: 'string' }, head: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, repo: { type: 'string' } },
   run: { context: { type: 'string' }, out: { type: 'string' }, model: { type: 'string' }, 'fallback-model': { type: 'string' }, 'allow-same-family': { type: 'boolean' } },

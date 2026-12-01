@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
 import { ToolError } from '../base/diagnostics.mjs';
+import { isDirectory } from '../base/git.mjs';
 import { toPosixPath } from '../base/fingerprint.mjs';
 import { isPattern, matchAny } from '../base/glob.mjs';
-import { noticeProgram } from '../base/notices.mjs';
+import { noticeProgram, realRoot } from '../base/notices.mjs';
 
 /** @typedef {import('../model/guardrails.mjs').Guardrail} Guardrail */
 /** @typedef {import('../model/load.mjs').Model} Model */
@@ -50,7 +51,8 @@ function systemCode(err) {
 /**
  * Start a program through `run`. A program that does not exist is `S2-ENGINE-MISSING`; one that cannot
  * start or is stopped by a signal or the time limit is `S2-ENGINE-FAILED`. A stop counts as one by the
- * time limit when the result says `timedOut`. The lines name the program by its label, an error of
+ * time limit when the result says `timedOut`. A call whose `cancelled` held started no program: it is
+ * `S2-ENGINE-FAILED` with its own text, never a stop by a signal. The lines name the program by its label, an error of
  * the system by its code; the last lines of a stopped program are notices.
  * @param {Run} run
  * @param {string[]} argv
@@ -73,6 +75,9 @@ export async function start(run, argv, opts, labels) {
     if (e && e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw engineFailed(`${label} printed more than the output limit`, 'make the program print less');
     throw engineFailed(`${label} could not start (${systemCode(err)})`, 'check the tool runs on its own from the repository root');
   }
+  if (res && typeof res === 'object' && res.cancelled === true) {
+    throw engineFailed(`${label} was not started: its call was cancelled before a program started`, 'see the error of the run that cancelled it (an earlier target of the same check failed)');
+  }
   if (res && typeof res === 'object' && res.timedOut === true) {
     noticeProgram(notice, label, res, roots);
     throw engineFailed(`${label} was stopped by ${res.signal ?? 'a signal'}: the time limit of ${limit / 1000} s ran out`, 'check the tool runs on its own from the repository root, or make it faster');
@@ -85,23 +90,9 @@ export async function start(run, argv, opts, labels) {
   return { code: res.code, stdout: typeof res.stdout === 'string' ? res.stdout : '', stderr: typeof res.stderr === 'string' ? res.stderr : '' };
 }
 
-/**
- * @param {string} path
- * @returns {boolean}
- */
-function isDirectory(path) {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
+export { NOTICE_LINES, NOTICE_WIDTH, PRINTED_NOTHING, SECRET_NOTICE, gitFailure, noticeGroup, noticeLines, noticeProgram, realRoot } from '../base/notices.mjs';
 
-export { NOTICE_LINES, NOTICE_WIDTH, PRINTED_NOTHING, SECRET_NOTICE, gitFailure, noticeGroup, noticeLines, noticeProgram } from '../base/notices.mjs';
-
-/**
- * @returns {string} a fresh random token that marks the result line of a second program
- */
+/** @returns {string} a fresh random token that marks the result line of a second program */
 export function newToken() {
   return `square2-result-${randomBytes(16).toString('hex')}:`;
 }
@@ -114,19 +105,6 @@ export function newToken() {
 export function tokenLine(stdout, token) {
   const lines = stdout.split('\n').filter((line) => line.startsWith(token));
   return lines.length === 1 ? /** @type {string} */ (lines[0]).slice(token.length).replace(/\r$/, '') : null;
-}
-
-/**
- * @param {string} path
- * @returns {string} the real path when it exists, else the absolute path
- */
-export function realRoot(path) {
-  const abs = resolve(path);
-  try {
-    return realpathSync.native(abs);
-  } catch {
-    return abs;
-  }
 }
 
 /**
@@ -334,15 +312,6 @@ export function globRoots(globs) {
   const list = [...roots].sort();
   if (list.includes('.')) return ['.'];
   return list.filter((r) => !list.some((o) => o !== r && r.startsWith(o + '/')));
-}
-
-/**
- * @param {string} root
- * @param {string} path
- * @returns {string}
- */
-export function readText(root, path) {
-  return readFileSync(join(root, path), 'utf8');
 }
 
 /** @type {Map<string, string>} */

@@ -31,15 +31,11 @@ export const STATES = Object.freeze(/** @type {const} */ (['retired', 'demoted',
 /** @type {Readonly<Record<State, number>>} */
 export const STATE_RANK = Object.freeze({ retired: 0, demoted: 1, proposed: 2, observe: 3, enforce: 4 });
 
-export const KINDS = Object.freeze(/** @type {const} */ (['builtin', 'engine', 'external']));
-
 export const BUILTIN_IDS = Object.freeze([
   'ARCH-UNIT', 'ARCH-EXPORTS', 'ARCH-TSCONFIG', 'ARCH-GENERATED', 'ARCH-REGISTRY', 'ARCH-RESERVED', 'ARCH-SYNC', 'ARCH-LEDGER', 'ARCH-POLICY',
 ]);
 
 export const ENGINES = Object.freeze(['command', 'depcruise', 'eslint', 'pattern', 'ruff', 'suppressions']);
-
-export const EXTERNAL_RUNNERS = Object.freeze(['build', 'process', 'prose', 'review', 'test', 'type']);
 
 export const ID_PATTERN = /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/;
 

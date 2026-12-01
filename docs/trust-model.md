@@ -211,9 +211,13 @@ opens and updates finding issues and comments on the state issue.
   workspace, its home and the temporary directory. Nothing is left, so the write guard sees no
   change.
 - **A child of a started program is not followed.** At its time limit, or on an interrupt during
-  `replay` or `vendor`, the tool stops the programs it started, not their children. Outside those
-  two commands an interrupt does not stop the started programs: they end by their time limit. The
-  write guard waits for the started programs, not for their children.
+  `check`, `selftest`, `baseline shrink`, `baseline grow`, `replay` or `vendor`, the tool stops the
+  programs it started, not their children. Outside those commands an interrupt does not stop the
+  started programs: they end by their time limit. A program that a started program starts itself
+  (a build through `sh -c` or `pnpm`) keeps running after an interrupt that is sent to the process
+  of the tool alone (`kill <pid>`); only a signal to the whole process group, as Ctrl-C in a
+  terminal sends, reaches it. The write guard waits for the started programs, not for their
+  children.
 - **Two `vendor` runs at once in one checkout are not guarded.** A mixed result is reported by the
   tamper check, and a new `vendor` repairs it.
 - **A regular expression of the architecture can be slow.** `reserved.pattern`, `prefix_pattern`

@@ -130,7 +130,7 @@ test('removing a guardrail is a change and adding one is free; kind, layer, clas
 test('a record that names its own properties beside a $ref keeps the marks of the referenced record', () => {
   const why = ['architecture', 'edges', 'forbid', 0, 'why'];
   assert.deepEqual(changedKeys(model, setAt(model, why, 'reworded')), []);
-  const decided = ['architecture', 'edges', 'forbid', 0, 'born_from'];
+  const decided = ['architecture', 'edges', 'forbid', 0, 'failure_commit'];
   assert.deepEqual(changedKeys(model, setAt(model, decided, '7654321')), []);
   assert.deepEqual(changedKeys(model, setAt(model, ['architecture', 'edges', 'forbid', 0], ABSENT)), [`architecture.edges.forbid.${ENGINE_ID}`]);
 });

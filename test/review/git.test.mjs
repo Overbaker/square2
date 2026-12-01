@@ -5,9 +5,9 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { archiveTree } from '../../src/base/git/archive.mjs';
-import { changedLineCount, commitsInRange, rangeDiff } from '../../src/base/git/diff.mjs';
+import { commitsInRange } from '../../src/base/git/diff.mjs';
 import { changedLines, changedLinesFromJSON, changedLinesToJSON, isChangedLine, unquoteGitPath } from '../../src/review/changed-lines.mjs';
-import { coAuthors, parseTrailers } from '../../src/review/trailers.mjs';
+import { parseTrailers } from '../../src/review/trailers.mjs';
 import { cleanup, tempDir } from '../support/review-repo.mjs';
 
 after(cleanup);
@@ -134,14 +134,13 @@ test('isChangedLine and JSON round trip', () => {
   assert.deepEqual(changedLinesFromJSON(JSON.parse(JSON.stringify(changedLinesToJSON(lines)))), lines);
 });
 
-test('trailers: last paragraph only; Co-Authored-By case-insensitive', () => {
+test('trailers: last paragraph only', () => {
   const msg = 'feat: x\n\nBody line: not a trailer\n\nCo-Authored-By: Claude Opus <noreply@example.invalid>\nco-authored-by: Some Human <h@example.invalid>\nSigned-off-by: A <a@example.invalid>';
-  assert.deepEqual(coAuthors(msg), ['Claude Opus <noreply@example.invalid>', 'Some Human <h@example.invalid>']);
   assert.equal(parseTrailers(msg).length, 3);
   assert.deepEqual(parseTrailers('subject only: no body'), []);
 });
 
-test('range diff cancels an add-then-revert; archive has the tree without .git', async () => {
+test('commits in a range; archive has the tree without .git', async () => {
   const dir = join(tempDir('square2-rd-'), 'repo');
   mkdirSync(dir, { recursive: true });
   g(dir, ['init', '--quiet']);
@@ -155,10 +154,6 @@ test('range diff cancels an add-then-revert; archive has the tree without .git',
   writeFileSync(join(dir, 'b.txt'), 'kept\n');
   g(dir, ['add', '-A']);
   g(dir, ['commit', '--quiet', '-m', 'revert and add b']);
-  const diff = await rangeDiff(dir, base, 'HEAD');
-  assert.doesNotMatch(diff, /temporary/);
-  assert.match(diff, /\+kept/);
-  assert.equal(changedLineCount(diff), 1);
   assert.equal((await commitsInRange(dir, base, 'HEAD')).length, 2);
   const out = join(tempDir('square2-arc-'), 'tree.tar');
   const arc = await archiveTree(dir, g(dir, ['rev-parse', 'HEAD']).trim(), out);

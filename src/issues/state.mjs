@@ -2,9 +2,7 @@ export const STATE_LABEL = 'square2-state';
 export const STATE_TITLE = 'square² state';
 export const MAX_INPUT_IDS = 50;
 
-/**
- * @typedef {{ last_reviewed_sha: string | null, published_input_ids: string[] }} State
- */
+/** @typedef {{ last_reviewed_sha: string | null, published_input_ids: string[] }} State */
 
 /** @returns {State} */
 export function emptyState() {
@@ -50,9 +48,7 @@ export function advanceState(state, run) {
   return { last_reviewed_sha: run.last_reviewed_sha === undefined ? state.last_reviewed_sha : run.last_reviewed_sha, published_input_ids: ids };
 }
 
-/**
- * Lazily finds (or creates) the single state issue.
- */
+/** Lazily finds (or creates) the single state issue. */
 export class StateIssue {
   /**
    * @param {import('./github.mjs').GitHub} gh

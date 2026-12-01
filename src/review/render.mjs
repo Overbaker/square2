@@ -50,15 +50,6 @@ export function noMentions(text) {
   return text.replace(/@(?=[A-Za-z0-9_-])/g, '@\u200b');
 }
 
-/**
- * True when the text would mention someone on GitHub.
- * @param {string} text
- * @returns {boolean}
- */
-export function hasMention(text) {
-  return /(^|[^A-Za-z0-9_`\u200b])@[A-Za-z0-9]/.test(text);
-}
-
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9._-]+)?$/;
 
 /**
@@ -130,9 +121,6 @@ export function escapeMd(text) {
     .replace(/\n{3,}/g, '\n\n');
   return neutralise(t);
 }
-
-/** Back-compatible name: all model text is escaped (see escapeMd). */
-export const sanitize = escapeMd;
 
 /**
  * Escaped single-line text (paths, symbols, group ids) for inline use.
@@ -216,15 +204,12 @@ const LABELS = /** @type {const} */ ({
   },
 });
 
-/**
- * @param {string | undefined} language
- */
+/** @param {string | undefined} language */
 function L(language) {
   return language === 'zh' ? LABELS.zh : LABELS.en;
 }
 
 /**
- * Hidden marker that identifies an issue by finding key.
  * @param {string} key
  * @returns {string}
  */
@@ -302,7 +287,7 @@ function rangeText(r) {
 export function renderReviewIssue(f, ctx) {
   const t = L(ctx.language);
   const commit = f.commit ?? ctx.range.to_sha ?? '';
-  const cap = (/** @type {string | undefined} */ v, /** @type {number} */ n) => sanitize(capChecked(v ?? '', n));
+  const cap = (/** @type {string | undefined} */ v, /** @type {number} */ n) => escapeMd(capChecked(v ?? '', n));
   const lines = [
     `_${t.advisory}_`,
     '',
@@ -337,8 +322,8 @@ export function capBody(body) {
 export function renderSeenAgain(f, ctx) {
   const t = L(ctx.language);
   const parts = [`${t.seen} ${rangeText(ctx.range)} @ ${shaText(ctx.commit)}.`];
-  if (typeof f.body === 'string' && f.body.trim() !== '') parts.push(sanitize(capChecked(f.body, FIELD_CAPS.body)));
-  parts.push(`**${t.failure}:** ${sanitize(capChecked(f.failure_case ?? '', FIELD_CAPS.failure_case))}`);
+  if (typeof f.body === 'string' && f.body.trim() !== '') parts.push(escapeMd(capChecked(f.body, FIELD_CAPS.body)));
+  parts.push(`**${t.failure}:** ${escapeMd(capChecked(f.failure_case ?? '', FIELD_CAPS.failure_case))}`);
   return capBody(`${parts.join('\n\n')}\n`);
 }
 
@@ -364,7 +349,7 @@ export function renderResolved(sha, evidence, language) {
   const ev = Array.isArray(evidence) ? evidence : typeof evidence === 'string' && evidence !== '' ? [evidence] : [];
   const safe = ev.flatMap((e) => {
     try {
-      return [`- ${sanitize(e)}`];
+      return [`- ${escapeMd(e)}`];
     } catch {
       return [];
     }
@@ -502,7 +487,7 @@ export function digestMarker(inputId) {
 function safeList(xs) {
   return xs.flatMap((x) => {
     try {
-      return [`- ${sanitize(capChecked(String(x), DIGEST_ITEM_CHARS)).replace(/\s+/g, ' ')}`];
+      return [`- ${escapeMd(capChecked(String(x), DIGEST_ITEM_CHARS)).replace(/\s+/g, ' ')}`];
     } catch {
       return [];
     }

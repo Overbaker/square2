@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, posix, relative } from 'node:path';
 import { ToolError } from '../../base/diagnostics.mjs';
-import { isRegularFile } from '../../base/git.mjs';
+import { isDirectory, isRegularFile } from '../../base/git.mjs';
 import { matchGlob } from '../../base/glob.mjs';
 import { isOsError } from '../../base/process.mjs';
 import { directoriesOf } from '../../model/architecture.mjs';
@@ -20,7 +20,7 @@ const MANIFEST = '.square2/architecture.json';
 /** The time limit of one workspace tool. */
 export const TOOL_TIMEOUT_MS = 120_000;
 
-const MAX_OUTPUT = 64 * 1024 * 1024;
+export const MAX_OUTPUT = 64 * 1024 * 1024;
 
 /**
  * The options of pnpm: no hook file of the tree, no other pnpm version, no network. Then comes
@@ -67,7 +67,7 @@ function quoted(text) {
  * @returns {ToolError}
  */
 function unrepresentable(tool, reported) {
-  return toolError(`${tool} reported ${JSON.stringify(reported)}, which is no member directory with a representable path (a path with a line break or another control character cannot be represented)`, 'rename the member directory, or fix the workspace');
+  return new ToolError('S2-TOOL', `${tool} reported ${JSON.stringify(reported)}, which is no member directory with a representable path (a path with a line break or another control character cannot be represented)`, 'rename the member directory, or fix the workspace');
 }
 
 /**
@@ -79,15 +79,6 @@ function architectureOf(ctx, id) {
   const arch = ctx.model.architecture;
   if (!arch) throw new ToolError('S2-MODEL', `${MANIFEST} is missing, and guardrail ${id} needs it`, `add ${MANIFEST}, or move guardrail ${id} out of observe and enforce`);
   return arch;
-}
-
-/**
- * @param {string} message
- * @param {string} instead
- * @returns {ToolError}
- */
-function toolError(message, instead) {
-  return new ToolError('S2-TOOL', message, instead);
 }
 
 /**
@@ -120,22 +111,13 @@ export function toolCandidates(ctx, roots, tool) {
     }
     if (prefix !== undefined) {
       if (!Array.isArray(prefix) || prefix.length === 0 || !prefix.every((a) => typeof a === 'string' && a !== '')) {
-        throw toolError('the resolver of the context gave no program for tsc', 'give tsc as a non-empty list of arguments, or install typescript in the repository');
+        throw new ToolError('S2-TOOL', 'the resolver of the context gave no program for tsc', 'give tsc as a non-empty list of arguments, or install typescript in the repository');
       }
       out.push(prefix);
     }
   }
   out.push([join(roots.modelRoot, 'node_modules', '.bin', 'tsc')], ['tsc']);
   return out;
-}
-
-/** @param {string} path */
-function isDirectory(path) {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -154,7 +136,7 @@ function isDirectory(path) {
  */
 async function runTool(ctx, roots, tool, args, cwd, instead, extraEnv, label = `${tool} ${args.join(' ')}`) {
   const shownRoots = [roots.root, roots.modelRoot];
-  if (!isDirectory(cwd)) throw toolError(`cannot run ${label}: the directory ${inside(roots.root, cwd) ?? inside(roots.modelRoot, cwd) ?? 'of the workspace'} does not exist`, instead);
+  if (!isDirectory(cwd)) throw new ToolError('S2-TOOL', `cannot run ${label}: the directory ${inside(roots.root, cwd) ?? inside(roots.modelRoot, cwd) ?? 'of the workspace'} does not exist`, instead);
   for (const prefix of toolCandidates(ctx, roots, tool)) {
     let res;
     try {
@@ -163,19 +145,19 @@ async function runTool(ctx, roots, tool, args, cwd, instead, extraEnv, label = `
       const e = /** @type {any} */ (err);
       if (!isOsError(err) && !(err instanceof Error && e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')) throw err;
       if (e.code === 'ENOENT') continue;
-      throw toolError(e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? `${label} could not run: it printed more than the output limit` : `${label} could not run: spawn ${errorCode(err)}`, instead);
+      throw new ToolError('S2-TOOL', e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? `${label} could not run: it printed more than the output limit` : `${label} could not run: spawn ${errorCode(err)}`, instead);
     }
     if (res && res.timedOut === true) {
       noticeProgram(ctx.notice, label, res, shownRoots);
-      throw toolError(`${label} was stopped by the time limit of ${TOOL_TIMEOUT_MS / 1000} s`, instead);
+      throw new ToolError('S2-TOOL', `${label} was stopped by the time limit of ${TOOL_TIMEOUT_MS / 1000} s`, instead);
     }
     if (!res || typeof res.code !== 'number') {
       if (res) noticeProgram(ctx.notice, label, res, shownRoots);
-      throw toolError(`${label} was stopped by ${res?.signal ?? 'a signal'} (the time limit is ${TOOL_TIMEOUT_MS / 1000} s)`, instead);
+      throw new ToolError('S2-TOOL', `${label} was stopped by ${res?.signal ?? 'a signal'} (the time limit is ${TOOL_TIMEOUT_MS / 1000} s)`, instead);
     }
     return { code: res.code, stdout: typeof res.stdout === 'string' ? res.stdout : '', stderr: typeof res.stderr === 'string' ? res.stderr : '' };
   }
-  throw toolError(`cannot run ${label}: ${tool} is not installed`, instead);
+  throw new ToolError('S2-TOOL', `cannot run ${label}: ${tool} is not installed`, instead);
 }
 
 /**
@@ -277,13 +259,13 @@ export async function discoverMembers(ctx, source, files, roots = { root: realRo
     if (tool === 'pnpm') {
       const temp = realRoot(tmpdir());
       if (inside(roots.root, temp) !== null) {
-        throw toolError('the temporary directory of the system lies inside the repository, so the empty store of pnpm would be made in the checked tree', 'set TMPDIR to a directory outside the repository');
+        throw new ToolError('S2-TOOL', 'the temporary directory of the system lies inside the repository, so the empty store of pnpm would be made in the checked tree', 'set TMPDIR to a directory outside the repository');
       }
       let store;
       try {
         store = mkdtempSync(join(temp, 'square2-pnpm-store-'));
       } catch (err) {
-        throw toolError(`cannot make an empty store directory for pnpm (${errorCode(err)})`, 'make the temporary directory of the system writable');
+        throw new ToolError('S2-TOOL', `cannot make an empty store directory for pnpm (${errorCode(err)})`, 'make the temporary directory of the system writable');
       }
       try {
         res = await runTool(ctx, roots, tool, [...PNPM_OPTIONS, `--config.store-dir=${store}`, ...PNPM_LIST], join(roots.root, dir), instead, PNPM_ENV, label);
@@ -301,7 +283,7 @@ export async function discoverMembers(ctx, source, files, roots = { root: realRo
         ? 'the listing runs pnpm offline with an empty store, and this pnpm version cannot list a workspace with config dependencies that way: use a pnpm version that can, or declare the members with a workspace of kind directories'
         : version ? `install pnpm ${version}, the version that packageManager of package.json names, so that it runs without the network` : instead;
       noticeProgram(ctx.notice, label, res, [roots.root, roots.modelRoot]);
-      throw toolError(`cannot list the ${tool} workspace in ${dir}: ${label} exited ${res.code}`, fix);
+      throw new ToolError('S2-TOOL', `cannot list the ${tool} workspace in ${dir}: ${label} exited ${res.code}`, fix);
     }
     /** @type {unknown[]} */
     let printed;
@@ -312,7 +294,7 @@ export async function discoverMembers(ctx, source, files, roots = { root: realRo
       } catch {
         parsed = null;
       }
-      if (!Array.isArray(parsed)) throw toolError(`pnpm printed no JSON list of projects for the workspace in ${dir}`, 'check the pnpm version');
+      if (!Array.isArray(parsed)) throw new ToolError('S2-TOOL', `pnpm printed no JSON list of projects for the workspace in ${dir}`, 'check the pnpm version');
       printed = parsed.map((/** @type {any} */ p) => (p !== null && typeof p === 'object' ? p.path : undefined));
     } else {
       printed = res.stdout.split('\n').map((l) => (process.platform === 'win32' ? l.replace(/\r$/, '') : l)).filter(Boolean);
@@ -324,13 +306,13 @@ export async function discoverMembers(ctx, source, files, roots = { root: realRo
       const rel = typeof p === 'string' ? inside(roots.root, p) : null;
       if (rel === dir) continue;
       if (rel === null || rel === '.' || CONTROL.test(rel)) {
-        throw toolError(`${tool} reported ${JSON.stringify(p)}, which is no member directory with a listed ${marker} (a path with a line break cannot be represented)`, 'rename the member directory, or fix the workspace');
+        throw new ToolError('S2-TOOL', `${tool} reported ${JSON.stringify(p)}, which is no member directory with a listed ${marker} (a path with a line break cannot be represented)`, 'rename the member directory, or fix the workspace');
       }
       reported.push(rel);
     }
     for (const rel of reported) {
       if (!listed.has(`${rel}/${marker}`)) {
-        throw toolError(`${tool} reported the member ${rel} of the workspace in ${dir}, whose ${marker} git does not list`, `track ${rel}/${marker}, or remove the directory from the workspace`);
+        throw new ToolError('S2-TOOL', `${tool} reported the member ${rel} of the workspace in ${dir}, whose ${marker} git does not list`, `track ${rel}/${marker}, or remove the directory from the workspace`);
       }
       members.add(rel);
     }
@@ -355,7 +337,7 @@ export async function discoverMembers(ctx, source, files, roots = { root: realRo
     };
   }
   const projects = projectList(res.stdout).map((p) => posix.normalize(p));
-  if (!projects.includes(solution)) throw toolError(`tsc printed no project list containing the solution ${solution}`, 'check the TypeScript version');
+  if (!projects.includes(solution)) throw new ToolError('S2-TOOL', `tsc printed no project list containing the solution ${solution}`, 'check the TypeScript version');
   /** @type {RawFinding[]} */
   const findings = [];
   for (const target of projects) {
@@ -479,8 +461,7 @@ function checkExports(root, m, files) {
     try {
       text = readFileSync(abs, 'utf8');
     } catch (err) {
-      const e = /** @type {any} */ (err);
-      throw toolError(`cannot read ${pkgPath} (${e && typeof e.code === 'string' ? e.code : e instanceof Error ? e.message : String(e)})`, `make ${pkgPath} readable`);
+      throw new ToolError('S2-TOOL', `cannot read ${pkgPath} (${errorCode(err)})`, `make ${pkgPath} readable`);
     }
     /** @type {unknown} */
     let pkg;

@@ -166,7 +166,12 @@ decision. The fixtures show that its check still fires.
 
 **Decided.** `check` loads the model, plans the guardrails, runs the checks, classifies the findings
 and reports, in one process. The checks run at the same time, bounded by the number of processors,
-and the output is sorted.
+and the output is sorted. Before they start, the prepare commands of the registries run one after
+the other (in the order of `after`, then by id), so a check that reads what a prepare command builds
+gives the same verdict on a fresh checkout as on one that holds an earlier build; a prepare command
+that fails or is stopped by its time limit ends the run with `[S2-TOOL]` (exit 2) before the
+self-test, for the same reason. `selftest` runs the same prepare phase first; both run it whenever the
+model has `ARCH-REGISTRY` in `observe` or `enforce`, whatever `--only` selects.
 
 **Why.** One process gives one verdict and one report, and running the checks together saves the
 time that one-after-another costs.
@@ -286,13 +291,20 @@ never starts with a dash.
 **Rejected.** Lenient parsing that skips what it does not know.
 
 <a id="public-module"></a>
-## A public module of four functions
+## A public module of five functions
 
-**Decided.** `src/api.mjs` exports exactly `loadModel`, `matchGlob`, `matchAny` and `fingerprint`.
+**Decided.** `src/api.mjs` exports exactly `loadModel`, `matchGlob`, `matchAny`, `fingerprint` and
+`globToRegExp`. `globToRegExp(glob)` gives a regular expression, anchored (`^` and `$`) and without
+flags, that matches the same repository paths as `matchGlob` and throws on a glob that is not valid;
+each call gives its own frozen expression, so a change by one consumer reaches no other. Its `source` is
+the text that a tool taking regular expressions needs, such as the `path` of a dependency-cruiser
+rule.
 Everything else a consumer needs comes from the command line: `impact --json`, `explain --json` and
 the report of `judge`.
 
-**Why.** Each exported name is a promise that later versions must keep.
+**Why.** Each exported name is a promise that later versions must keep. The fifth exists because a
+consumer that hands globs of the model to a tool taking regular expressions would otherwise keep its
+own translation of globs, which drifts from the one dialect.
 
 **Rejected.** No module at all (a consumer script would copy the glob matcher); many exported
 names.

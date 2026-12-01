@@ -5,7 +5,7 @@ import { ClockError, isIsoDate, today as clockToday } from '../base/clock.mjs';
 import { ToolError, formatDiagnostic, formatFinding } from '../base/diagnostics.mjs';
 import { GitError, isShallow, parentsOf, runGit, snapshotDiff, statusSnapshot, topLevel } from '../base/git.mjs';
 import {
-  MAX_SINCE_DAYS, WORKTREE_LABEL, checkoutDetached, replacePath, commitsSince, mirrorNodeModules, resolveCommit, stageForce, withTemporaryWorktree,
+  MAX_SINCE_DAYS, WORKTREE_LABEL, checkoutDetached, replacePath, rewrittenError, commitsSince, mirrorNodeModules, resolveCommit, stageForce, withTemporaryWorktree,
 } from '../base/git/worktree.mjs';
 import { isOsError } from '../base/process.mjs';
 import { globProblem } from '../base/glob.mjs';
@@ -591,9 +591,7 @@ function checkedToday(value) {
   return /** @type {string} */ (value);
 }
 
-/**
- * @param {ReplayOptions} options
- */
+/** @param {ReplayOptions} options */
 function checkedOptions(options) {
   const hasGuardrail = options.guardrail !== undefined;
   const hasCandidate = options.candidate !== undefined;
@@ -639,20 +637,6 @@ function modelError(what, diagnostics, pairs) {
 }
 
 /**
- * The ToolError with the paths replaced in its message, its fix and its lines.
- * @param {ToolError} err
- * @param {ReadonlyArray<[string, string]>} pairs
- * @returns {ToolError}
- */
-function withoutPaths(err, pairs) {
-  err.message = shown(err.message, pairs);
-  err.instead = shown(err.instead, pairs);
-  const any = /** @type {any} */ (err);
-  if (Array.isArray(any.lines)) any.lines = any.lines.map((/** @type {unknown} */ l) => (typeof l === 'string' ? shown(l, pairs) : l));
-  return err;
-}
-
-/**
  * Run ONE guardrail on a commit and on its first parent, each in a temporary worktree outside the
  * repository, through the pipeline of the kernel, and give the replay report of each commit. With
  * `guardrail`, the record and its fixtures come from the work tree of the repository; with
@@ -688,7 +672,7 @@ export async function replay(given) {
   try {
     return await replayIn(root, real, options, today, pairs);
   } catch (err) {
-    if (err instanceof ToolError) throw withoutPaths(err, pairs);
+    if (err instanceof ToolError) throw rewrittenError(err, (text) => shown(text, pairs));
     throw err;
   }
 }
@@ -760,9 +744,7 @@ async function replayIn(root, real, options, today, pairs) {
       return judgeAll(tree);
     }, { mirror: needsPackages(record), notice: outerNotice }), 'replaying in a temporary worktree');
   }
-  /**
-   * @param {string} tree
-   */
+  /** @param {string} tree */
   async function judgeAll(tree) {
     /** @param {string} line */
     const notice = (line) => options.notice?.(shown(line, pairs));
@@ -796,7 +778,7 @@ async function replayIn(root, real, options, today, pairs) {
       fresh = false;
       await overlay(tree, { record, fixtures, policy, preFormat }, sha);
       const parents = await parentsOf(tree, sha);
-      const result = await runCheck({ root: tree, only: [id], base: parents[0] ?? sha, today, run: options.run, notice, resolveBin: options.resolveBin, paths: pairs });
+      const result = await runCheck({ root: tree, only: [id], base: parents[0] ?? sha, today, run: options.run, notice, resolveBin: options.resolveBin, paths: pairs, prepare: 'plan' });
       const stats = /** @type {Record<string, { hits: number, unknown: boolean }> | undefined} */ (result.report.guardrails)?.[id];
       if (result.exitCode === 2 || stats === undefined || stats.unknown) {
         const diagnostics = /** @type {unknown[]} */ (Array.isArray(result.report.diagnostics) ? result.report.diagnostics : []).filter((l) => typeof l === 'string');

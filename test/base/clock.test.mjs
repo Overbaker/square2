@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { ClockError, addDays, daysBetween, epochDay, isIsoDate, today, utcDate } from '../../src/base/clock.mjs';
+import { ClockError, daysBetween, epochDay, isIsoDate, today, utcDate } from '../../src/base/clock.mjs';
+import { addDays } from '../support/dates.mjs';
 
 test('SQUARE2_TODAY overrides, else UTC date', () => {
   assert.equal(today({ env: { SQUARE2_TODAY: '2026-12-02' } }), '2026-12-02');

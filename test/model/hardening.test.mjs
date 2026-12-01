@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isOverWideScope, parseApprovals, parseBaseline, parseExceptions } from '../../src/model/evidence.mjs';
+import { parseApprovals, parseBaseline, parseExceptions } from '../../src/model/evidence.mjs';
 import { guardrailProblems } from '../../src/model/guardrails.mjs';
 import { MODEL_FILES, formatModelFile, loadModel, loadModelAt, modelDigest, readModelTexts } from '../../src/model/load.mjs';
 import { hasMarkerLine } from '../../src/model/proof.mjs';
@@ -136,11 +136,8 @@ test('a scope that does not compile is malformed; one without a literal in some 
     assert.ok(run(scope).problems.some((p) => p.includes('is too wide')), `${scope}: ${run(scope).problems.join('|')}`);
   }
   for (const scope of ['**/*.ts', 'src/**', '*.md', 'square2-*/**', './src/**']) {
-    assert.equal(isOverWideScope(scope), false, scope);
     assert.deepEqual(run(scope).problems, [], scope);
   }
-  assert.equal(isOverWideScope('{**}/'), true);
-  assert.equal(isOverWideScope('[!x]*\\**'), true);
 });
 
 test('globs, paths, watched values and anchors refuse white space at the ends, control characters and bad segments', () => {

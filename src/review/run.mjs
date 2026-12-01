@@ -150,15 +150,6 @@ function makeWritable(dir) {
   }
 }
 
-/**
- * A TOML basic string (JSON escapes are valid TOML escapes).
- * @param {string} s
- * @returns {string}
- */
-function tomlString(s) {
-  return JSON.stringify(s);
-}
-
 /** Provider retries (request and stream) unless SQ2_LLM_RETRIES says otherwise. */
 export const DEFAULT_LLM_RETRIES = 20;
 export const MAX_LLM_RETRIES = 100;
@@ -230,8 +221,9 @@ export function codexArgs(o) {
     '-C', o.tree,
     '--output-last-message', o.outFile,
     '-m', o.model,
-    '-c', `model_provider=${tomlString(PROVIDER)}`,
-    '-c', `model_providers.${PROVIDER}={ name = ${tomlString(PROVIDER)}, base_url = ${tomlString(baseUrl)}, env_key = ${tomlString(KEY_VAR)}, wire_api = "responses", request_max_retries = ${retries}, stream_max_retries = ${retries}, stream_idle_timeout_ms = ${STREAM_IDLE_TIMEOUT_MS} }`,
+    // JSON.stringify gives a TOML basic string: JSON escapes are valid TOML escapes.
+    '-c', `model_provider=${JSON.stringify(PROVIDER)}`,
+    '-c', `model_providers.${PROVIDER}={ name = ${JSON.stringify(PROVIDER)}, base_url = ${JSON.stringify(baseUrl)}, env_key = ${JSON.stringify(KEY_VAR)}, wire_api = "responses", request_max_retries = ${retries}, stream_max_retries = ${retries}, stream_idle_timeout_ms = ${STREAM_IDLE_TIMEOUT_MS} }`,
     '-',
   ];
 }
@@ -403,8 +395,8 @@ export async function runReview(o) {
   });
   const tree = join(tmp, 'tree');
   const home = join(tmp, 'codex-home');
-  mkdirSync(home, { recursive: true });
   try {
+    mkdirSync(home, { recursive: true });
     const archive = join(o.contextDir, o.context.archive_file ?? 'tree.tar');
     if (!existsSync(archive)) throw new RunError(`tree archive ${archive} not found`, 'pass the directory written by `square2 review prepare` (with its tree.tar)');
     extractTar(archive, tree);

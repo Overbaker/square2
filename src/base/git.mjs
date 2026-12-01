@@ -40,9 +40,7 @@ export function gitEnv(base = process.env) {
   return { ...env, ...GIT_SETTINGS };
 }
 
-/**
- * @typedef {{ code: number, stdout: string, stderr: string }} GitResult
- */
+/** @typedef {{ code: number, stdout: string, stderr: string }} GitResult */
 
 /**
  * Run `git -c core.hooksPath=<null device> -C <dir> <args>` through the one process runner:
@@ -99,9 +97,9 @@ export async function topLevel(dir) {
 
 /**
  * @param {string} path
- * @returns {boolean}
+ * @returns {boolean} whether the path is a directory (a link to one counts)
  */
-function isDirectory(path) {
+export function isDirectory(path) {
   try {
     return statSync(path).isDirectory();
   } catch {

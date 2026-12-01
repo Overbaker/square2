@@ -20,6 +20,14 @@ export function compareStrings(a, b) {
 }
 
 /**
+ * @param {Iterable<string>} values
+ * @returns {string[]} sorted, without repeats
+ */
+export function sortedUnique(values) {
+  return [...new Set(values)].sort(compareStrings);
+}
+
+/**
  * @param {unknown} value
  * @param {CanonicalOptions} [options]
  * @returns {string}

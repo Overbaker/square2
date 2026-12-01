@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { archiveTree } from '../base/git/archive.mjs';
-import { DIFF_FLAGS, blobSizes, commitPaths, commitsInRange, diffSections, emptyTree, nameStatus, resolveCommit } from '../base/git/diff.mjs';
+import { DIFF_CONFIG, DIFF_FLAGS, blobSizes, commitPaths, commitsInRange, diffSections, emptyTree, nameStatus, resolveCommit } from '../base/git/diff.mjs';
 import { git, isAncestor, runGit } from '../base/git.mjs';
 import { matchAny, matchGlob } from '../base/glob.mjs';
 import { VERSION } from '../base/version.mjs';
@@ -63,7 +63,6 @@ export const STATE_FALLBACK_HOURS = 24;
  * @property {string[]} [provenance_trailers] further trailers kept in the commit messages the review reads, for example a reviewer trailer (`trailers.provenance`, default none)
  */
 
-/** Where the review settings live. */
 export const REVIEW_FILE = '.square2/review.json';
 
 /**
@@ -415,15 +414,10 @@ export async function prepareReview(input) {
   return { skip: false, context, prompt, calls };
 }
 
-/** Config that a repository or user could set to change diff output. */
-const DIFF_CONFIG = Object.freeze(['-c', 'core.quotePath=false', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'diff.external=', '-c', 'color.diff=false']);
-
 /** The most bytes of literal paths that one call of git gets. */
 export const PATHS_PER_CALL_BYTES = 65_536;
 
-/**
- * @typedef {{ path: string, old: string | null }} Change a changed path; `old`: the old path of a rename or copy
- */
+/** @typedef {{ path: string, old: string | null }} Change a changed path; `old`: the old path of a rename or copy */
 
 /**
  * @param {string} out the output of `--name-status -z`

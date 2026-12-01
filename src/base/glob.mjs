@@ -410,7 +410,7 @@ function compile(key) {
   }
   if (c.globstars > MAX_GLOBSTARS) return `has more than ${MAX_GLOBSTARS} ** segments`;
   try {
-    const re = new RegExp(`^${render(tokens)}$`);
+    const re = Object.freeze(new RegExp(`^${render(tokens)}$`));
     /** @type {State[]} */
     const states = [{ kind: 'end' }];
     matchers.set(key, matcher(states, build(tokens, 0, states)));
@@ -439,12 +439,13 @@ export function globProblem(glob) {
 
 /**
  * @param {string} glob
- * @returns {RegExp}
+ * @returns {RegExp} a frozen copy of the cached, frozen expression: a caller's `compile` (which rewrites
+ * the expression before the frozen `lastIndex` makes it throw) cannot reach the next caller
  */
 export function globToRegExp(glob) {
   const problem = globProblem(glob);
   if (problem) throw new GlobError(`glob "${glob}" ${problem}`);
-  return /** @type {RegExp} */ (cache.get(stripDot(glob)));
+  return Object.freeze(new RegExp(/** @type {RegExp} */ (cache.get(stripDot(glob)))));
 }
 
 /**

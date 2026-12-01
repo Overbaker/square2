@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGitHub } from '../../src/issues/github.mjs';
-import { DEFAULT_JOBS, budgetConfig } from '../../src/issues/budget.mjs';
+import { budgetConfig } from '../../src/issues/budget.mjs';
 import { gateItems, publish } from '../../src/issues/publish.mjs';
 import { StateIssue } from '../../src/issues/state.mjs';
 import { FakeGitHub } from '../support/review-github.mjs';
@@ -32,7 +32,6 @@ test('3: gate publishing never writes the state issue body; first runs adopt the
 });
 
 test('9: budget counts one job per run unless the config says otherwise', () => {
-  assert.deepEqual(DEFAULT_JOBS, {});
   assert.deepEqual(budgetConfig({}).jobs, {});
   assert.deepEqual(budgetConfig({ budget: { jobs: { 'x.yml': 3 } } }).jobs, { 'x.yml': 3 });
 });

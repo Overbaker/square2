@@ -19,9 +19,7 @@ const TAMPER_INSTEAD = 'never edit the vendored copy or its lock; run square2 ve
 const VENDOR_INSTEAD = 'pass --from <path or git url> and --ref <tag or commit> of a release of the tool';
 const VERSION_LINE = /^export const VERSION = '([^'\\\n]+)';$/m;
 
-/**
- * @typedef {{ status: 'ok' | 'not-vendored' } | { status: 'tampered', line: string }} VendorCheck
- */
+/** @typedef {{ status: 'ok' | 'not-vendored' } | { status: 'tampered', line: string }} VendorCheck */
 
 /**
  * @param {string} path

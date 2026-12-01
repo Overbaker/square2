@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { sha256Hex } from '../../src/base/fingerprint.mjs';
 import { credentialsInEnv } from '../../src/cli/review-cmd.mjs';
 import { checkBudget, monthToDateMinutes, threshold } from '../../src/issues/budget.mjs';
-import { hasMention, noMentions, notifyLogins } from '../../src/review/render.mjs';
+import { noMentions, notifyLogins } from '../../src/review/render.mjs';
 import { createGitHub } from '../../src/issues/github.mjs';
 import { GATE_LABEL, REVIEW_LABEL, TEST_LABEL, gateItems, parseKey, publish, reviewItems } from '../../src/issues/publish.mjs';
 import { findingMarker } from '../../src/review/render.mjs';
@@ -13,7 +13,7 @@ import { MODEL, POLICY, writeRunArtifacts } from '../support/review-artifacts.mj
 import { findingKey as reviewKey } from '../../src/review/validate.mjs';
 import { StateIssue, advanceState, parseState, serializeState } from '../../src/issues/state.mjs';
 import { checkReport, cleanup, reportFinding, reviewCli, reviewPolicy, reviewRepo, reviewSettings } from '../support/review-repo.mjs';
-import { FakeGitHub } from '../support/review-github.mjs';
+import { FakeGitHub, hasMention } from '../support/review-github.mjs';
 
 after(cleanup);
 

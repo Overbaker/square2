@@ -8,8 +8,6 @@ import { join } from 'node:path';
 import { GIT_REDIRECT_VARS, GitError, NO_HOOKS, cleanHead, convertedLineEnds, git, gitEnv, headHistory, isAncestor, isRegularFile, isShallow, listFiles, listIndex, parentsOf, resolveBase, runGit, shortStatus, snapshotDiff, statusSnapshot, topLevel, unstagedPaths } from '../../src/base/git.mjs';
 import { archiveTree } from '../../src/base/git/archive.mjs';
 import { nameStatus, resolveCommit } from '../../src/base/git/diff.mjs';
-import { blobAt, blobText } from '../../src/base/git/show.mjs';
-import { isNoCommit } from '../../src/base/git/show.mjs';
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
@@ -176,7 +174,7 @@ test('resolveBase: an explicit base, the merge base with origin/<branch>, else n
   assert.equal(await resolveBase(dir), null);
 });
 
-test('blobAt and nameStatus', async () => {
+test('nameStatus', async () => {
   const dir = repo();
   put(dir, 'sub/a.txt', 'one\n');
   put(dir, 'gone.txt', 'g\n');
@@ -185,14 +183,6 @@ test('blobAt and nameStatus', async () => {
   sh(dir, ['rm', '-q', 'gone.txt']);
   put(dir, 'added.txt', 'new\n');
   const c2 = commit(dir, 'two');
-
-  assert.deepEqual(await blobAt(dir, c1, 'sub/a.txt'), { kind: 'blob', text: 'one\n' });
-  assert.deepEqual(await blobAt(join(dir, 'sub'), c1, 'a.txt'), { kind: 'blob', text: 'one\n' });
-  assert.deepEqual(await blobAt(dir, c2, 'sub/a.txt'), { kind: 'absent' });
-  assert.deepEqual(await blobAt(dir, null, 'sub/a.txt'), { kind: 'no-commit' });
-  assert.deepEqual(await blobAt(dir, '0000000', 'sub/a.txt'), { kind: 'no-commit' });
-  assert.deepEqual(await blobAt(dir, 'no-such-rev', 'sub/a.txt'), { kind: 'no-commit' });
-  assert.equal(blobText(await blobAt(dir, c1, 'gone.txt')), 'g\n');
 
   const status = await nameStatus(dir, c1, c2);
   assert.deepEqual(Object.fromEntries(status), {
@@ -221,21 +211,6 @@ test('runGit rejects with GitError when git cannot be started or hits the time l
   const started = Date.now();
   await assert.rejects(runGit(dir, ['-c', 'alias.slow=!exec sleep 5', 'slow'], { timeoutMs: 200 }), (/** @type {any} */ err) => err instanceof GitError && /ended by SIG/.test(err.message));
   assert.ok(Date.now() - started < 4000);
-});
-
-test('blobAt reads a blob from a commit or a tree; a directory or missing path is absent', async () => {
-  const dir = repo();
-  put(dir, 'src/a.txt', 'one\n');
-  const c1 = commit(dir, 'one');
-  const tree = sh(dir, ['rev-parse', 'HEAD^{tree}']).trim();
-  assert.deepEqual(await blobAt(dir, tree, 'src/a.txt'), { kind: 'blob', text: 'one\n' });
-  assert.deepEqual(await blobAt(dir, tree, 'src/a.txt'), await blobAt(dir, c1, 'src/a.txt'));
-  assert.deepEqual(await blobAt(dir, 'HEAD', 'src'), { kind: 'absent' });
-  assert.deepEqual(await blobAt(dir, tree, 'src'), { kind: 'absent' });
-  assert.deepEqual(await blobAt(dir, 'HEAD', 'missing.txt'), { kind: 'absent' });
-  assert.deepEqual(await blobAt(dir, 'no-such-rev', 'src/a.txt'), { kind: 'no-commit' });
-  assert.deepEqual(await blobAt(dir, '--all', 'src/a.txt'), { kind: 'no-commit' });
-  assert.deepEqual(await blobAt(dir, '-x', 'src/a.txt'), { kind: 'no-commit' });
 });
 
 test('headHistory: full, abbreviated, unknown and non-hex ids, and lookups started together', async () => {
@@ -493,22 +468,4 @@ test('convertedLineEnds reads the line-end fields only, never the path', async (
   commit(dir, 'one');
   put(dir, 'w/crlf/c.txt', 'a\r\nb\r\n');
   assert.deepEqual(await convertedLineEnds(dir, ['i/lf/w/crlf/a.txt', 'w/mixed/b.txt', 'w/crlf/c.txt']), ['w/crlf/c.txt']);
-});
-
-test('blobAt maps a missing or unusable base to no-commit, a missing path to absent and a file to its blob', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'square2-show-'));
-  try {
-    sh(dir, ['init', '-q', '-b', 'main']);
-    put(dir, 'a.txt', 'hello\n');
-    const sha = commit(dir, 'a');
-    for (const base of [undefined, null, '', '0'.repeat(40), 'f'.repeat(40), '--output=x']) {
-      assert.deepEqual(await blobAt(dir, base, 'a.txt'), { kind: 'no-commit' }, String(base));
-    }
-    assert.ok(isNoCommit('000000'));
-    assert.deepEqual(await blobAt(dir, sha, 'missing.txt'), { kind: 'absent' });
-    assert.deepEqual(await blobAt(dir, sha, 'a.txt'), { kind: 'blob', text: 'hello\n' });
-    assert.equal(blobText({ kind: 'absent' }), null);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });

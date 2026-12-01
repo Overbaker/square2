@@ -522,12 +522,12 @@ export async function loadModel(root, opts) {
       }
       if (architecture) {
         const entries = provenanceEntries(architecture);
-        if (entries.some(([, e]) => e.born_from)) await requireFullHistory(root);
+        if (entries.some(([, e]) => e.failure_commit)) await requireFullHistory(root);
         for (const [where, e] of entries) {
           const anchor = e.decided_by ? anchorProblem(root, index, e.decided_by, policy.anchors) : null;
           if (anchor) fail(MODEL_FILES.architecture, `${where} decided_by ${anchor}`, INSTEAD.provenance);
-          const commit = e.born_from ? await commitProblem(ctx, e.born_from) : null;
-          if (commit) fail(MODEL_FILES.architecture, `${where} born_from ${commit}`, INSTEAD.provenance);
+          const commit = e.failure_commit ? await commitProblem(ctx, e.failure_commit) : null;
+          if (commit) fail(MODEL_FILES.architecture, `${where} failure_commit ${commit}`, INSTEAD.provenance);
         }
       }
     } catch (err) {

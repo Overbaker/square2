@@ -106,21 +106,6 @@ export function removeTree(dir, remove = removeAll) {
 }
 
 /**
- * Remove the worktree at `dir` (relative to the current directory) with whatever it holds, and
- * prune the records of worktrees whose directory is gone. A failing git or removal is not thrown.
- * @param {string} root
- * @param {string} dir
- * @returns {Promise<string | null>} the code of the error when something is left, else null
- */
-export async function removeWorktree(root, dir) {
-  const abs = resolve(dir);
-  await quietGit(root, ['worktree', 'remove', '--force', '--force', '--end-of-options', abs]);
-  const left = removeTree(abs);
-  await quietGit(root, ['worktree', 'prune']);
-  return left;
-}
-
-/**
  * Run git and pass over a GitError.
  * @param {string} root
  * @param {string[]} args
@@ -307,12 +292,21 @@ export function hidePaths(text, paths) {
  */
 function scrubbed(err, paths) {
   if (err instanceof GitError) return new GitError(hidePaths(err.message, paths), { code: err.exitCode, stderr: hidePaths(err.stderr, paths) });
-  if (err instanceof ToolError) {
-    err.message = hidePaths(err.message, paths);
-    err.instead = hidePaths(err.instead, paths);
-    const any = /** @type {any} */ (err);
-    if (Array.isArray(any.lines)) any.lines = any.lines.map((/** @type {unknown} */ l) => (typeof l === 'string' ? hidePaths(l, paths) : l));
-  }
+  if (err instanceof ToolError) return rewrittenError(err, (text) => hidePaths(text, paths));
+  return err;
+}
+
+/**
+ * The ToolError with `rewrite` applied to its message, its fix and its lines.
+ * @param {ToolError} err
+ * @param {(text: string) => string} rewrite
+ * @returns {ToolError}
+ */
+export function rewrittenError(err, rewrite) {
+  err.message = rewrite(err.message);
+  err.instead = rewrite(err.instead);
+  const any = /** @type {any} */ (err);
+  if (Array.isArray(any.lines)) any.lines = any.lines.map((/** @type {unknown} */ l) => (typeof l === 'string' ? rewrite(l) : l));
   return err;
 }
 

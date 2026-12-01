@@ -75,7 +75,7 @@ export function fullModel() {
   m.architecture = {
     ...architecture,
     $schema: SCHEMA_URI,
-    workspaces: [{ id: 'pnpm', kind: 'pnpm', dir: '.', root: 'aggregator', ...why('pnpm members'), born_from: '1234567' }],
+    workspaces: [{ id: 'pnpm', kind: 'pnpm', dir: '.', root: 'aggregator', ...why('pnpm members'), failure_commit: '1234567' }],
     layers: [{ id: 'app', may_import: ['lib'], ...why('applications') }, { id: 'lib', may_import: [], ...why('libraries') }],
     units: [
       { id: 'unit-app', path: 'src', kind: 'package', layer: 'app', language: 'ts', runtime: 'node', member_of: ['pnpm'], entrypoints: { '.': 'zone-app-entry' }, tests: ['test/app/**'], ...why('the application') },

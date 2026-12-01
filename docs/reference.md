@@ -185,9 +185,10 @@ A check, of an engine or of an external runner:
 | `owners` | yes | by id | who reviews which paths |
 | `generated_marker` | yes | by field | how a generated file and a marked block are recognised |
 
-Every record below has `why` (why it exists) and `decided_by` (an anchor `<file>#<id>` as in a
-decision proof). The schema also accepts a commit id in place of `decided_by`, under a second key
-that this page does not use; write `decided_by`.
+Every record below has `why` (why it exists) and says where it comes from: `decided_by` (an anchor
+`<file>#<id>` as in a decision proof), or `failure_commit` (the commit of the defect that the record
+was made against: 7 to 64 lower-case hex digits that name an ancestor of `HEAD`, so the check needs the full
+history), or both. A record without either is not valid.
 
 A workspace:
 
@@ -202,6 +203,7 @@ A workspace:
 | `root` | `pnpm`, `uv` | (none) | `aggregator` or `unit`: whether the workspace directory is itself a unit |
 | `why` | yes | description | why it exists |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 A layer:
 
@@ -212,6 +214,7 @@ A layer:
 | `may_import` | yes | permissions | the ids of the layers it may import |
 | `why` | yes | description | why it exists |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 A unit:
 
@@ -229,6 +232,7 @@ A unit:
 | `tests` | no | coverage | globs of its test files outside its directory |
 | `why` | yes | description | why it exists |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 A zone:
 
@@ -241,6 +245,7 @@ A zone:
 | `paths` | yes | permissions | its globs |
 | `why` | yes | description | why it exists |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 The edges:
 
@@ -253,6 +258,7 @@ The edges:
 | `owner` | no | (none) | who answers for the edges |
 | `why` | yes | description | why they exist |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 An edge of `forbid` or `observe`:
 
@@ -263,6 +269,7 @@ An edge of `forbid` or `observe`:
 | `extension` | no | (none) | data that the registry that reads the edge checks |
 | `why` | yes | description | why it exists |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 A store:
 
@@ -276,6 +283,7 @@ A store:
 | `writers` | yes | permissions | the ids of the zones that open or write it |
 | `why` | yes | description | why it exists |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 The `owner` of a store:
 
@@ -292,13 +300,14 @@ A registry:
 |---|---|---|---|
 | `id` | yes | (none) | a lower-case id |
 | `sources` | yes | coverage | globs of every input that decides the bytes of the outputs |
-| `prepare` | no | ordered | a command run in the checkout before the generator; it may write ignored paths only |
+| `prepare` | no | ordered | a command run in the checkout before the generator; it may write ignored paths only, and it may not name `{out}` (`[S2-MODEL]`), because it runs before any output directory exists; when the model has `ARCH-REGISTRY` in `observe` or `enforce`, `check` and `selftest` run the prepare commands of all registries once, whatever `--only` selects, one after the other in the order of `after` and then by id, before the self-test and any other check starts; the first one that fails or is stopped by its time limit ends the run: no later prepare command, no self-test and no check runs, and the run gives `[S2-TOOL]` (exit 2), because checks may read its output |
 | `generator` | yes | by field | the generator (see the next table) |
 | `outputs` | yes | coverage | globs of the tracked outputs |
 | `after` | no | coverage | the ids of the registries whose outputs it reads; they run first |
 | `inputs` | when `after` is given | fresh-inputs | where it reads those outputs: `out` (below `{out}`) or `checkout` |
 | `why` | yes | description | why it exists |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 The `generator` of a registry:
 
@@ -324,6 +333,7 @@ A reserved entry:
 | `append_only` | no | minimum | every file of the base keeps its path and bytes, and every new prefix is higher than the highest of the base |
 | `why` | yes | description | why it exists |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 The journeys:
 
@@ -337,6 +347,7 @@ The journeys:
 | `hermetic_tests` | no | by field: coverage for each script | for each hermetic package script, the globs of the test files it runs |
 | `why` | yes | description | why they exist |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 An owner:
 
@@ -348,6 +359,7 @@ An owner:
 | `review_required` | yes | coverage | globs of the paths whose change this owner reviews |
 | `why` | yes | description | why it exists |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 The generated-file markers:
 
@@ -363,6 +375,7 @@ The generated-file markers:
 | `block_end` | yes | (none) | the text of an end marker line |
 | `why` | yes | description | why they exist |
 | `decided_by` | unless a commit is given | added-obligation | the anchor of the decision |
+| `failure_commit` | unless `decided_by` is given | added-obligation | the commit of the defect that the record was made against |
 
 A header pattern:
 
@@ -639,9 +652,9 @@ more paths each time.
 
 | Command | What it does | Exit |
 |---|---|---|
-| `square2 check [--only <ids>] [--base <rev>] [--report <path>] [--format github] [--cache-report]` | the self-test, then every guardrail in `observe` and `enforce` on the work tree | 0 pass, 1 a new finding or a stale baseline entry, 2 no verdict |
+| `square2 check [--only <ids>] [--base <rev>] [--report <path>] [--format github] [--cache-report]` | the self-test, then every guardrail in `observe` and `enforce` on the work tree; when the model has `ARCH-REGISTRY` in `observe` or `enforce`, the `prepare` commands of the registries run first, whatever `--only` selects (a failed one ends the run with exit 2); none runs when `ARCH-REGISTRY` is absent or not in `observe` or `enforce`, in `replay` of another guardrail, or in `impact`, so a guardrail whose engine reads output of a prepare command gets it there only when the output exists | 0 pass, 1 a new finding or a stale baseline entry, 2 no verdict |
 | `square2 judge --base <rev> [--head <rev>] [--report <path>]` | compares the model, the evidence and the protected files of the base with the result of merging the head into the base | 0 no change or an approved change or adoption, 1 a change without approval, 2 no verdict |
-| `square2 selftest [--only <ids>]` | every planned engine guardrail fires on its `bad` fixture and not on its `good` one | 0, 2 |
+| `square2 selftest [--only <ids>]` | every planned engine guardrail fires on its `bad` fixture and not on its `good` one; when the model has `ARCH-REGISTRY` in `observe` or `enforce`, the `prepare` commands of the registries run first, as in `check` (whatever `--only` selects), and a failed one ends the run with exit 2 | 0, 2 |
 | `square2 generate` | runs every registry generator in the checkout, then writes the enforcement block | 0, 1 a generator failed, a path was refused or the enforcement block cannot be written (a problem of its markers), 2 |
 | `square2 explain <path> [--json]` | what the model says about a path: unit, layer, zones, stores, registries, owners, guardrails | 0, 2 |
 | `square2 explain --guardrail <id> [--json]` | the state, law, proof and fix of one guardrail | 0, 2 |
@@ -699,6 +712,12 @@ Details:
 | 0 | pass |
 | 1 | a new finding of a guardrail in `enforce`, a stale baseline entry, a change without approval (`judge`), or the "1" of the table above |
 | 2 | no verdict: bad arguments, a tampered copy, an invalid model, shallow history, converted line ends, a missing or failed engine or workspace tool, a guardrail that could not be judged, a write into the tree, a failed self-test, an internal error |
+
+On SIGINT, SIGTERM or SIGHUP, `check`, `selftest`, `baseline shrink`, `baseline grow`, `replay` and
+`vendor` stop the programs they started, remove their temporary directories and end by the signal;
+a program that one of those programs starts itself (a build through `sh -c` or `pnpm`) is stopped
+only when the signal reaches the whole process group, as Ctrl-C in a terminal does, not when it is
+sent to the process of the tool alone (`kill <pid>`).
 
 ## Output
 
@@ -801,7 +820,7 @@ code is one line `[S2-TOOL] internal error: <message>`, with its stack on standa
 | `[S2-BASELINE-STALE]` | 1 | the baseline lists more findings than the tree has; run `square2 baseline shrink` |
 | `[S2-EXCEPTION-EXPIRED]` | 1 | `exceptions lint`: an exception has expired and covers nothing |
 | `[S2-POLICY]` | 1 | `judge`: one change that needs an approval at the base |
-| `[S2-ADOPTION]` | 0 | `judge`: the base has no `.square2/policy.json`, so there is nothing to weaken |
+| `[S2-ADOPTION]` | 0 | `judge`: the base has no `.square2/policy.json`, so there is nothing to weaken; it comes before any other check of the base, also before the comparison of the running copy with a `.square2/lock.json` that the base still holds from an older tool |
 | `[S2-JUDGE]` | 2 | `judge`: the head does not merge cleanly into the base, the histories are unrelated, or the candidate's model has a format that this tool does not read |
 | `[S2-GIT]` | 2 | review: git failed on the reviewed range |
 | `[S2-REVIEW]` | 2 | review: a part of the vendored copy cannot be loaded |

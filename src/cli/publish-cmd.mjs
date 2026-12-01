@@ -48,7 +48,6 @@ import { budgetConfig, checkBudget } from '../issues/budget.mjs';
 
 /** @typedef {Readonly<Record<string, { type: 'string' | 'boolean' }>>} OptionTypes the options of a command without the dashes: a value or a flag */
 
-/** The options of `publish-gate`. */
 export const PUBLISH_GATE_OPTIONS = /** @type {OptionTypes} */ (Object.freeze({
   report: { type: 'string' },
   branch: { type: 'string' },
@@ -57,7 +56,6 @@ export const PUBLISH_GATE_OPTIONS = /** @type {OptionTypes} */ (Object.freeze({
   repo: { type: 'string' },
 }));
 
-/** The options of `budget`. */
 export const BUDGET_OPTIONS = /** @type {OptionTypes} */ (Object.freeze({ repo: { type: 'string' } }));
 
 export class CommandError extends Error {

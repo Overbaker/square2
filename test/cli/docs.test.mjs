@@ -182,8 +182,8 @@ function schemaKeys(node, into = new Set()) {
   return into;
 }
 
-/** The key that the schema keeps for a commit in place of decided_by, and that no document names. */
-const UNNAMED_KEYS = ['born_from'];
+/** @type {string[]} the keys of the schema that no document names: none */
+const UNNAMED_KEYS = [];
 
 test('every key of the model that the reference lists is in the schema, and every key of the schema is listed', () => {
   /** @type {Set<string>} */

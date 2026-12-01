@@ -5,9 +5,10 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { formatFinding, ToolError } from '../../base/diagnostics.mjs';
 import { convertedLineEnds, executable, GitError, isRegularFile, listIndex, quotedPathspec, shortStatus } from '../../base/git.mjs';
 import { globCanMatchBelow, globExamples, matchAny } from '../../base/glob.mjs';
+import { onInterrupt } from '../../base/process.mjs';
 import { generationOrder } from '../../model/architecture.mjs';
 import { trackedProblem } from '../../model/proof.mjs';
-import { NOTICE_WIDTH, gitFailure, noticeGroup, noticeLines } from '../engine-util.mjs';
+import { NOTICE_WIDTH, PRINTED_NOTHING, gitFailure, noticeGroup, noticeLines } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').CheckContext} CheckContext */
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
@@ -28,6 +29,11 @@ const CHUNK = 1024 * 1024;
 
 /**
  * @typedef {{ why: string, command: string, stderr: string[], timedOut: boolean, what: 'prepare command' | 'generator', timeoutS: number }} Failure
+ * @typedef {{ stopped: { id: string, command: string, failure: Failure } | null }} Prepared
+ *   the prepare phase that check and selftest run first: null when every prepare command exited 0,
+ *   else the registry whose command failed or was stopped by its time limit, with the command as
+ *   the model writes it (`{root}` not expanded, so no path of the checkout reaches a line); the
+ *   phase ended there
  * @typedef {{ x: boolean, hash: string } | 'other'} Print
  */
 
@@ -146,20 +152,88 @@ async function runCommand(run, argv, { root, out, timeoutS, what }) {
 }
 
 /**
- * The prepare command of a registry (when it has one), then its generator.
+ * The prepare command of a registry (when it has one), then its generator. With `prepared` the
+ * prepare commands already ran, all with exit 0, so none is started.
  * @param {Run} run
  * @param {Registry} r
  * @param {string} root
  * @param {string} out
+ * @param {Prepared} [prepared] the prepare phase that already ran
  * @returns {Promise<Failure | null>}
  */
-async function runRegistry(run, r, root, out) {
+async function runRegistry(run, r, root, out, prepared) {
   const timeoutS = r.generator.timeout_s ?? DEFAULT_TIMEOUT_S;
-  if (r.prepare) {
-    const prepared = await runCommand(run, r.prepare, { root, out, timeoutS, what: 'prepare command' });
-    if (prepared) return { ...prepared, why: `prepare failed: ${prepared.why}` };
-  }
+  const done = !prepared && r.prepare ? await runCommand(run, r.prepare, { root, out, timeoutS, what: 'prepare command' }) : null;
+  if (done) return { ...done, why: `prepare failed: ${done.why}` };
   return runCommand(run, r.generator.argv, { root, out, timeoutS, what: 'generator' });
+}
+
+/**
+ * The prepare commands of all registries, one after the other in generation order (the graph of
+ * `after`, then the id), each in the checkout with `{root}` set to the root (the model refuses
+ * `{out}` in a prepare command). One expanded command runs once. The phase ends at the first
+ * command that fails or is stopped by its time limit: no later command starts. A model without
+ * registries or with a cycle runs nothing: the check of the registries reports the cycle.
+ * @param {{ root: string, model: Model, run: Run }} opts
+ * @returns {Promise<Prepared>}
+ */
+export async function prepareRegistries({ root, model, run }) {
+  const registries = model.architecture?.registries ?? [];
+  if (registries.length === 0) return { stopped: null };
+  root = resolve(root);
+  /** @type {Registry[]} */
+  let order;
+  try {
+    order = orderOf(registries);
+  } catch (err) {
+    if (err instanceof ToolError) return { stopped: null };
+    throw err;
+  }
+  /** @type {Set<string>} */
+  const ran = new Set();
+  for (const r of order) {
+    if (!r.prepare) continue;
+    const expanded = r.prepare.map((a) => expandArgument(a, root, root));
+    const key = JSON.stringify(expanded);
+    if (ran.has(key)) continue;
+    const result = await runCommand(run, r.prepare, { root, out: root, timeoutS: r.generator.timeout_s ?? DEFAULT_TIMEOUT_S, what: 'prepare command' });
+    if (result) return { stopped: { id: r.id, command: modelCommand(r.prepare), failure: result } };
+    ran.add(key);
+  }
+  return { stopped: null };
+}
+
+/**
+ * The problem of a prepare phase that ended at a command that failed or was stopped by its time
+ * limit: its S2-TOOL error, after the notices of what the command printed (or the one notice that
+ * it printed nothing); null when every command exited 0. The run ends there without a verdict,
+ * because checks may read what the command builds.
+ * @param {Prepared | undefined} prepared
+ * @param {Model} model
+ * @param {(line: string) => void} notice
+ * @param {'check' | 'selftest'} command the command that ran the phase, which the fix names
+ * @returns {ToolError | null}
+ */
+export function preparedProblem(prepared, model, notice, command) {
+  const stopped = prepared?.stopped;
+  if (!stopped) return null;
+  const f = stopped.failure;
+  commandNotices(notice, stopped.id, f);
+  const what = f.timedOut ? `was stopped at its time limit of ${f.timeoutS} s` : `failed (${f.why})`;
+  const instead = f.timedOut
+    ? `make it finish within the limit, or raise generator.timeout_s of registry ${stopped.id} in ${MANIFEST}`
+    : `make the prepare command of registry ${stopped.id} exit 0 in the checkout, then run ${command === 'check' ? checkCommand(model) : selftestCommand(model)} again`;
+  return toolError(`registry ${stopped.id}: the prepare command ${what}: ${stopped.command}; checks may read its output, so the run ends without a verdict`, instead);
+}
+
+/**
+ * The notices of a command of a registry: the lines it printed, or one notice that it printed nothing.
+ * @param {(line: string) => void} notice
+ * @param {string} id the registry
+ * @param {Failure} f
+ */
+function commandNotices(notice, id, f) {
+  noticeGroup(notice, (f.stderr.length > 0 ? f.stderr : [PRINTED_NOTHING]).map((l) => `registry ${id}: ${l}`));
 }
 
 /**
@@ -265,6 +339,16 @@ function generateCommand(model) {
  */
 function checkCommand(model) {
   return String(model.policy.commands?.check ?? 'square2 check');
+}
+
+/**
+ * @param {Model} model
+ * @returns {string} the check command of the policy with its last word `check` replaced by
+ * `selftest`; `square2 selftest` when it does not end with that word
+ */
+function selftestCommand(model) {
+  const check = checkCommand(model);
+  return /(?:^|\s)check$/.test(check) ? `${check.slice(0, -'check'.length)}selftest` : 'square2 selftest';
 }
 
 /**
@@ -536,8 +620,9 @@ async function regenerate(ctx, root, order, base) {
       }
       const before = walk(dir, r.id);
       const started = performance.now();
-      const failure = await runRegistry(ctx.run, r, root, dir);
+      const failure = await runRegistry(ctx.run, r, root, dir, ctx.prepared);
       if (failure?.timedOut) {
+        commandNotices(ctx.notice, r.id, failure);
         const t = timeLimitText(r, failure);
         throw toolError(t.message, t.instead);
       }
@@ -631,6 +716,7 @@ async function checkRegistries(ctx, m) {
   const files = await ctx.files();
   const generate = generateCommand(ctx.model);
   const base = baseDirectory(root);
+  const guard = onInterrupt(() => removeBase(base, () => {}));
   try {
     const outcomes = await regenerate(ctx, root, order, base);
     /** @type {RawFinding[]} */
@@ -663,6 +749,7 @@ async function checkRegistries(ctx, m) {
     return findings;
   } finally {
     removeBase(base, ctx.notice);
+    guard();
   }
 }
 

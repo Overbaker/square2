@@ -1,14 +1,14 @@
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
-import { compareStrings } from '../base/canonical-json.mjs';
+import { compareStrings, sortedUnique } from '../base/canonical-json.mjs';
 import { ToolError, escapeLine, formatDiagnostic } from '../base/diagnostics.mjs';
 import { looksSecret } from '../base/secrets.mjs';
 import { GitError, isShallow, listFiles, resolveBase, runGit } from '../base/git.mjs';
 import { matchAny, matchGlob } from '../base/glob.mjs';
 import { isOsError, run as processRun } from '../base/process.mjs';
 import { discoverJourneys } from '../checks/builtin/journeys.mjs';
-import { PNPM_ENV, PNPM_OPTIONS, TOOL_TIMEOUT_MS, discoverMembers, shown, toolCandidates } from '../checks/builtin/units.mjs';
+import { MAX_OUTPUT, PNPM_ENV, PNPM_OPTIONS, TOOL_TIMEOUT_MS, discoverMembers, shown, toolCandidates } from '../checks/builtin/units.mjs';
 import { realRoot } from '../checks/engine-util.mjs';
 import { unitOf } from '../model/architecture.mjs';
 import { MODEL_DIR, MODEL_FILES, loadModel, loadModelAt, readModelTexts } from '../model/load.mjs';
@@ -73,8 +73,6 @@ import { boundedRun } from './run.mjs';
  * @property {string} [today] YYYY-MM-DD for the model
  * @property {(line: string) => void} [notice]
  */
-
-const MAX_OUTPUT = 64 * 1024 * 1024;
 
 /** The time limit of one selected command. */
 export const COMMAND_TIMEOUT_MS = 3_600_000;
@@ -162,14 +160,6 @@ function outLine(text, root) {
 }
 
 /**
- * @param {readonly string[]} values
- * @returns {string[]} sorted, without repeats
- */
-function sortedSet(values) {
-  return [...new Set(values)].sort(compareStrings);
-}
-
-/**
  * @param {string} path
  * @returns {string} the path as a repository-relative POSIX path
  */
@@ -200,7 +190,7 @@ export async function changedPaths(root, commit) {
   if (diff.code !== 0) throw new GitError(`git diff failed: ${diff.stderr.trim()}`, { code: diff.code, stderr: diff.stderr });
   const others = await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z']);
   if (others.code !== 0) throw new GitError(`git ls-files failed: ${others.stderr.trim()}`, { code: others.code, stderr: others.stderr });
-  return sortedSet(`${diff.stdout}${others.stdout}`.split('\0').filter(Boolean));
+  return sortedUnique(`${diff.stdout}${others.stdout}`.split('\0').filter(Boolean));
 }
 
 /**
@@ -554,12 +544,12 @@ export function mergeJourneys(sides) {
     const all = /** @type {Journey[]} */ (byId.get(id));
     const active = all.filter((j) => j.status === 'active');
     /** @param {'covers' | 'units' | 'consumes' | 'zones' | 'stores'} key */
-    const joined = (key) => sortedSet(all.flatMap((j) => j[key]));
+    const joined = (key) => sortedUnique(all.flatMap((j) => j[key]));
     return {
       id,
       file: /** @type {Journey} */ (all[all.length - 1]).file,
       status: active.length ? 'active' : 'planned',
-      hermetic: sortedSet((active.length ? active : all).map((j) => j.hermetic)),
+      hermetic: sortedUnique((active.length ? active : all).map((j) => j.hermetic)),
       covers: joined('covers'),
       units: joined('units'),
       consumes: joined('consumes'),
@@ -585,7 +575,7 @@ export function chooseJourneys({ sides, journeys, paths, dependents = new Map(),
   const owned = new Set(journeys.flatMap((j) => j.units));
   for (const path of paths) {
     const p = shown(path);
-    const units = sortedSet(sides.map((s) => unitOf(s.units, path)?.id).filter((id) => id !== undefined));
+    const units = sortedUnique(sides.map((s) => unitOf(s.units, path)?.id).filter((id) => id !== undefined));
     /** @type {Map<string, string>} */
     const affected = new Map(units.map((id) => [id, id]));
     /** @type {Set<string>} */
@@ -598,8 +588,8 @@ export function chooseJourneys({ sides, journeys, paths, dependents = new Map(),
     for (const [id, from] of affected) {
       for (const consumer of dependents?.get(id) ?? []) if (!affected.has(consumer)) affected.set(consumer, from);
     }
-    const zones = sortedSet(sides.flatMap((s) => s.zones.filter((z) => matchAny(path, z.paths)).map((z) => z.id)));
-    const stores = sortedSet(sides.flatMap((s) => s.stores.filter((st) => path === st.owner.file || matchAny(path, st.schema) || st.writers.some((z) => zones.includes(z))).map((st) => st.id)));
+    const zones = sortedUnique(sides.flatMap((s) => s.zones.filter((z) => matchAny(path, z.paths)).map((z) => z.id)));
+    const stores = sortedUnique(sides.flatMap((s) => s.stores.filter((st) => path === st.owner.file || matchAny(path, st.schema) || st.writers.some((z) => zones.includes(z))).map((st) => st.id)));
     if (!units.length) doubts.add(`${p} lies outside every unit`);
     for (const id of affected.keys()) if (!owned.has(id)) doubts.add(`${p} affects unit ${id}, which no journey owns`);
     /** @param {string} id */
@@ -618,12 +608,12 @@ export function chooseJourneys({ sides, journeys, paths, dependents = new Map(),
       for (const id of j.stores) if (stores.includes(id)) reasons.add(`${p} touches store ${id}`);
     }
   }
-  const reasons = sortedSet([...doubts]);
+  const reasons = sortedUnique([...doubts]);
   const all = reasons.length > 0;
   /** @type {SelectedJourney[]} */
   const selected = [];
   for (const j of journeys) {
-    const own = sortedSet([.../** @type {Set<string>} */ (why.get(j.id))]);
+    const own = sortedUnique([.../** @type {Set<string>} */ (why.get(j.id))]);
     if (!all && !own.length) continue;
     selected.push({ id: j.id, file: j.file, status: j.status, hermetic: j.hermetic, reasons: all ? reasons.map((r) => `every journey: ${r}`) : own });
   }
@@ -682,7 +672,7 @@ function commandsOf(root, journeys, notice) {
   return [...byScript.keys()].sort(compareStrings).map((script) => ({
     command: `pnpm run ${script}`,
     argv: ['pnpm', 'run', script],
-    journeys: sortedSet(/** @type {string[]} */ (byScript.get(script))),
+    journeys: sortedUnique(/** @type {string[]} */ (byScript.get(script))),
   }));
 }
 
@@ -823,7 +813,7 @@ export async function selectJourneys(options) {
   /** @type {Journey[][]} */
   const journeySides = [];
   /** @type {string[]} */
-  let paths = files === null ? [] : sortedSet(files.map(changedPath));
+  let paths = files === null ? [] : sortedUnique(files.map(changedPath));
   /** @type {string[]} */
   let treeFiles;
   /** @type {Architecture | null} */
@@ -915,7 +905,7 @@ export async function selectJourneys(options) {
     }
   }
   const chosen = chooseJourneys({ sides, journeys, paths, dependents, memberChanges });
-  const reasons = sortedSet([...doubts, ...chosen.reasons]);
+  const reasons = sortedUnique([...doubts, ...chosen.reasons]);
   const all = reasons.length > 0;
   const selected = all
     ? journeys.map((j) => ({ id: j.id, file: j.file, status: j.status, hermetic: j.hermetic, reasons: reasons.map((r) => `every journey: ${r}`) }))
@@ -1051,7 +1041,7 @@ export async function runSelected(result, opts = {}) {
   const thrown = settled.find((s) => s.status === 'rejected');
   if (thrown) throw /** @type {PromiseRejectedResult} */ (thrown).reason;
   if (notStarted.length) {
-    throw new ToolError('S2-TOOL', `cannot start ${sortedSet(notStarted).join(', ')}`, 'install the program and run again');
+    throw new ToolError('S2-TOOL', `cannot start ${sortedUnique(notStarted).join(', ')}`, 'install the program and run again');
   }
   /** @type {CommandResult[]} */
   const results = [];
