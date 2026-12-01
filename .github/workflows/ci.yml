@@ -23,9 +23,12 @@ jobs:
     env:
       HAS_FORBIDDEN_PATTERN: ${{ secrets.SQ2_FORBIDDEN_PATTERN != '' }}
     steps:
+      # square2 check loads the model, and the model refuses a shallow clone when a guardrail has a
+      # failure proof: the full history.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -37,9 +40,14 @@ jobs:
         with:
           version: 0.13.0
           enable-cache: false
+      # The tests that run uv find Python 3.11 here, so no test downloads an interpreter.
+      - run: uv python install 3.11
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # square2 checks itself: its own model in .square2/. Exit 1 (a finding) and 2 (no verdict) fail.
+      # The tool of the pull request checks the code of the pull request: a check of the code, no guard against a change of the tool.
+      - run: node bin/square2.mjs check
       # square² is repo-agnostic: no consumer-specific word may appear in it. The word list is the
       # secret SQ2_FORBIDDEN_PATTERN (an extended regex, masked in logs), so this public repository
       # never names a consumer. Forks have no such secret: the step is skipped there.
@@ -61,6 +69,110 @@ jobs:
               ;;
             *)
               echo "::error::git grep failed with status $status (invalid pattern?)"
+              exit 1
+              ;;
+          esac
+
+  # The judge of the base's copy, as the job judge-pr of templates/consumer/.github/workflows/square2-judge.yml
+  # does it: a pull request cannot weaken the checks that judge it. The tool is this repository
+  # itself, so the copy of the base is extracted from the base commit; there is no vendored path and
+  # no lock. Nothing of the head is checked out or run: the base and the head are fetched as objects.
+  # This job is the weaker one of the template: its workflow file comes from the pull request.
+  judge:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      # This repository is public, so the fetch needs no token, and no step of this job holds one
+      # (the template passes the token to this one step only). The fetch has no depth: the full
+      # history of the base and of the head.
+      - name: fetch the base and the head as objects
+        env:
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          git init --quiet square2-objects
+          git -C square2-objects fetch --quiet --no-tags "$SERVER_URL/$REPOSITORY" "$BASE" "$HEAD"
+          git -C square2-objects cat-file -e "$BASE^{commit}"
+          git -C square2-objects cat-file -e "$HEAD^{commit}"
+      # A base without .square2/policy.json has nothing to weaken and no tool to run: an adoption.
+      # Its tool may be a version without the command judge, so no tool runs.
+      - name: look for the model of the base
+        id: model
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          dir="$(git -C square2-objects ls-tree "$BASE" -- .square2)"
+          policy="$(git -C square2-objects ls-tree "$BASE" -- .square2/policy.json)"
+          found=false
+          case "$dir" in
+            "") ;;
+            "040000 tree "*)
+              case "$policy" in
+                "") ;;
+                "100644 blob "* | "100755 blob "*) found=true ;;
+                *)
+                  echo "::error::square2 judge cannot judge this pull request: .square2/policy.json of the base is no regular file"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "::error::square2 judge cannot judge this pull request: .square2 of the base is no directory"
+              exit 1
+              ;;
+          esac
+          if [ "$found" = true ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "[S2-ADOPTION] the base has no .square2/policy.json: nothing to weaken and no tool to run"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: extract the tool of the base
+        if: steps.model.outputs.found == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          tool="$RUNNER_TEMP/square2-base"
+          found="$(git -C square2-objects ls-tree --name-only "$BASE" -- bin/square2.mjs)"
+          if [ -z "$found" ]; then
+            echo "::error::square2 judge cannot judge this pull request: the base holds .square2/policy.json but no bin/square2.mjs"
+            exit 1
+          fi
+          rm -rf "$tool"
+          mkdir -p "$tool"
+          trap 'echo "::error::square2 judge cannot judge this pull request: the tool of the base cannot be extracted from it"; exit 1' ERR
+          git -C square2-objects archive --format=tar "$BASE" bin src schemas prompts templates LICENSE package.json | tar -x -C "$tool"
+          test -f "$tool/bin/square2.mjs"
+      - name: square2 judge
+        if: steps.model.outputs.found == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set +e
+          node "$RUNNER_TEMP/square2-base/bin/square2.mjs" judge --base "$BASE" --head "$HEAD" --root square2-objects
+          code=$?
+          set -e
+          case "$code" in
+            0) ;;
+            1)
+              echo "::error::square2 judge: a change without an approval at the base (the lines above name it)"
+              exit 1
+              ;;
+            *)
+              echo "::error::square2 judge cannot judge this pull request (exit $code; the lines above say why)"
               exit 1
               ;;
           esac

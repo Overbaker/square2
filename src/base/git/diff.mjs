@@ -7,15 +7,12 @@ const DIFF_CONFIG = ['-c', 'core.quotePath=false', '-c', 'diff.noprefix=false', 
 export const DIFF_FLAGS = Object.freeze(['--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/']);
 
 /**
- * Pathspecs: `--` then literal paths, then `:(exclude,glob)` for excludes.
- * @param {{ paths?: string[], exclude?: string[] }} opts
+ * Pathspecs: `--` then literal paths.
+ * @param {{ paths?: string[] }} opts
  * @returns {string[]}
  */
 function pathspecs(opts) {
-  const include = (opts.paths ?? []).map((p) => `:(literal)${p}`);
-  const exclude = (opts.exclude ?? []).map((g) => `:(exclude,glob)${g}`);
-  if (include.length === 0 && exclude.length > 0) include.push(':(glob)**');
-  return ['--', ...include, ...exclude];
+  return ['--', ...(opts.paths ?? []).map((p) => `:(literal)${p}`)];
 }
 
 /**
@@ -30,11 +27,11 @@ function pathspecs(opts) {
 /**
  * `git diff` between two commits (the range diff: an add-then-revert inside
  * the range cancels out). `from === null` diffs against the empty tree.
- * `paths` restricts it to those files; `exclude` globs drop files.
+ * `paths` restricts it to those files.
  * @param {string} dir
  * @param {string | null} from
  * @param {string} to
- * @param {{ unified?: number, paths?: string[], exclude?: string[] }} [opts]
+ * @param {{ unified?: number, paths?: string[] }} [opts]
  * @returns {Promise<string>}
  */
 export async function rangeDiff(dir, from, to, opts = {}) {
@@ -176,7 +173,7 @@ export async function resolveCommit(dir, rev) {
  * merge). Restricted like rangeDiff.
  * @param {string} dir
  * @param {Commit} commit
- * @param {{ unified?: number, paths?: string[], exclude?: string[] }} [opts]
+ * @param {{ unified?: number, paths?: string[] }} [opts]
  * @returns {Promise<string>}
  */
 export async function commitPatch(dir, commit, opts = {}) {

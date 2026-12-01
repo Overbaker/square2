@@ -1,0 +1,15 @@
+name: square2-judge
+on:
+  pull_request:
+jobs:
+  judge-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: archive the tool of the base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git -C square2-objects \
+            cat-file -e "$HEAD^{commit}"
+          git -C square2-objects archive --format=tar "$BASE" tools/square2 | tar -x -C "$tool"
+          test -f "$tool/tools/square2/bin/square2.mjs" || { echo "::error::square2 judge cannot judge this pull request: the archive holds no tool"; exit 1; }

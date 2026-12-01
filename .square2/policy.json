@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "branch": "main",
+  "approvers": [
+    "maintainers"
+  ],
+  "protected": [
+    ".github/workflows/**"
+  ],
+  "max_exception_ttl_days": 1,
+  "vendored_path": null,
+  "anchors": [
+    "docs/decisions.md"
+  ]
+}

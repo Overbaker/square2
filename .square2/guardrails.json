@@ -1,0 +1,406 @@
+{
+  "schema_version": 2,
+  "guardrails": [
+    {
+      "id": "S2-JUDGE-BASE-COPY",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "In the judge workflow of the templates, on no line whose first text after white space is not #, within its first 400 characters and before a # that follows white space, is there uses: followed by optional white space, an optional quote and actions/checkout, or a command word (at the start of the line, after run:, $(, |, ;, & or an assignment of at most 50 characters without white space, and at most 9 white space characters, also written as a path of at most 99 characters without white space or # that ends in /git or /gh) that is gh followed by white space, git- followed by a word, git followed within 300 characters of its command (up to a line break without a backslash, ;, | or &) by FETCH_HEAD, or git followed, across spaces, tabs and line continuations and after options within 300 characters (words that start with -, and the word that follows -C or -c after at most 40 white space characters and backslashes), by a subcommand that is not the whole word init, fetch, cat-file, ls-tree or archive, by fetch followed within 300 characters of its command by a :, by cat-file that is not followed, after at most 40 white space characters and backslashes, by the whole word -e, or by archive whose first argument after its options (words that start with -, within 200 characters, across spaces, tabs and line continuations) is not \"$BASE\" or \"${BASE}\" after white space and followed by white space, ;, | or &.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#judge-is-base-copy"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "^(?:[^\\n#]|(?<=\\S)#){0,400}?(?:(?:[|;&]|\\$\\(|=\\S{0,50}\\s|run:|(?<=^\\s*))\\s{0,9}(?:[^\\s#]{0,99}/|)(?:gh(?=\\s)|git(?:-\\w|(?=(?:\\\\\\n|[^\\n;|&]){0,300}FETCH_HEAD)|(?:[ \\t-]|\\\\\\n|(?<=\\S)[^\\s-]|(?<=\\s-[Cc][\\s\\\\]{0,39}\\s)[^\\s-]){0,300}(?<=\\s)(?<!\\s-[Cc][\\s\\\\]{1,40})(?:(?!(?:init|fetch|cat-file|ls-tree|archive)\\b(?!-))\\w|fetch(?=(?:\\\\\\n|[^\\n:;|&]){0,300}:)|cat-file(?![\\s\\\\]{1,40}-e\\b)|archive(?!(?:[ \\t-]|\\\\\\n|(?<=\\S)[^\\s-]){1,200}(?<=\\s)\"\\$\\{?BASE\\}?\"(?![^\\s;|&])))))|uses:\\s*['\"]?actions/checkout)",
+          "flags": "m",
+          "message": "puts files of the change into the work tree of the judge job"
+        }
+      },
+      "scope": [
+        "templates/consumer/.github/workflows/square2-judge.yml"
+      ],
+      "instead": "fetch the base and the head as objects and run the copy of the tool that git archive extracts from the base"
+    },
+    {
+      "id": "S2-JUDGE-BASE-ENV",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "In the judge workflow of the templates, every line that starts after spaces or tabs with the key BASE: has the value ${{ github.event.pull_request.base.sha }}, followed only by white space and an optional # comment, and on no line whose first text after white space is not #, within its first 400 characters and before a # that follows white space, is there BASE= after a word boundary.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#judge-is-base-copy"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "^(?:[^\\n#]|(?<=\\S)#){0,400}?\\bBASE=|^[ \\t]*BASE:(?!\\s*\\$\\{\\{ github\\.event\\.pull_request\\.base\\.sha \\}\\}\\s*(?:#|$))",
+          "flags": "m",
+          "message": "gives the judge job another commit than the base as BASE"
+        }
+      },
+      "scope": [
+        "templates/consumer/.github/workflows/square2-judge.yml"
+      ],
+      "instead": "set BASE only in the env of a step, to ${{ github.event.pull_request.base.sha }}, and assign it in no script"
+    },
+    {
+      "id": "S2-LAYER-BASE",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "No file under src/base/ has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by an optional new URL( and a specifier in single quotes, double quotes or backticks) whose specifier, written without a $, white space or quote, is one or more ./ or ../ steps (each with one or more slashes), optionally followed by a directory, one or more slashes, ../ and more steps, then an optional src/ with one or more slashes, then the file api.mjs or the directory cli, review, issues, learn, kernel, checks, judge or model followed by a slash, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#layers-and-imports"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*(?:new\\s+URL\\s*\\(\\s*|)['\"\\x60])\\.\\.?/(?:\\.\\.?/|/)*(?:[^'\"\\x60\\s/.$][^'\"\\x60\\s/$]*/+\\.\\./(?:\\.\\.?/|/)*|)(?:src/+|)(?:(?:cli|review|issues|learn|kernel|checks|judge|model)/[^'\"\\x60\\s$]*|api\\.mjs)['\"\\x60]",
+          "flags": "m",
+          "message": "imports a layer that the table of layers forbids for this file"
+        }
+      },
+      "scope": [
+        "src/base/**"
+      ],
+      "instead": "import only the layers that the table of docs/decisions.md#layers-and-imports allows, or move the code to a layer that may import it"
+    },
+    {
+      "id": "S2-LAYER-CHECKS",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "No file under src/checks/ has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by an optional new URL( and a specifier in single quotes, double quotes or backticks) whose specifier, written without a $, white space or quote, is one or more ./ or ../ steps (each with one or more slashes), optionally followed by a directory, one or more slashes, ../ and more steps, then an optional src/ with one or more slashes, then the file api.mjs or the directory cli, review, issues, learn, kernel or judge followed by a slash, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#layers-and-imports"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*(?:new\\s+URL\\s*\\(\\s*|)['\"\\x60])\\.\\.?/(?:\\.\\.?/|/)*(?:[^'\"\\x60\\s/.$][^'\"\\x60\\s/$]*/+\\.\\./(?:\\.\\.?/|/)*|)(?:src/+|)(?:(?:cli|review|issues|learn|kernel|judge)/[^'\"\\x60\\s$]*|api\\.mjs)['\"\\x60]",
+          "flags": "m",
+          "message": "imports a layer that the table of layers forbids for this file"
+        }
+      },
+      "scope": [
+        "src/checks/**"
+      ],
+      "instead": "import only the layers that the table of docs/decisions.md#layers-and-imports allows, or move the code to a layer that may import it"
+    },
+    {
+      "id": "S2-LAYER-CLI",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "No file under src/cli/ has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by an optional new URL( and a specifier in single quotes, double quotes or backticks) whose specifier, written without a $, white space or quote, is one or more ./ or ../ steps (each with one or more slashes), optionally followed by a directory, one or more slashes, ../ and more steps, then an optional src/ with one or more slashes, then the file api.mjs, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#layers-and-imports"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*(?:new\\s+URL\\s*\\(\\s*|)['\"\\x60])\\.\\.?/(?:\\.\\.?/|/)*(?:[^'\"\\x60\\s/.$][^'\"\\x60\\s/$]*/+\\.\\./(?:\\.\\.?/|/)*|)(?:src/+|)api\\.mjs['\"\\x60]",
+          "flags": "m",
+          "message": "imports a layer that the table of layers forbids for this file"
+        }
+      },
+      "scope": [
+        "src/cli/**"
+      ],
+      "instead": "import the module of the layer that src/api.mjs re-exports, as the table of test/layers/layers.test.mjs allows, not src/api.mjs"
+    },
+    {
+      "id": "S2-LAYER-JUDGE",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "No file under src/judge/ has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by an optional new URL( and a specifier in single quotes, double quotes or backticks) whose specifier, written without a $, white space or quote, is one or more ./ or ../ steps (each with one or more slashes), optionally followed by a directory, one or more slashes, ../ and more steps, then an optional src/ with one or more slashes, then the file api.mjs or the directory cli, review, issues, learn, kernel or checks followed by a slash, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#layers-and-imports"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*(?:new\\s+URL\\s*\\(\\s*|)['\"\\x60])\\.\\.?/(?:\\.\\.?/|/)*(?:[^'\"\\x60\\s/.$][^'\"\\x60\\s/$]*/+\\.\\./(?:\\.\\.?/|/)*|)(?:src/+|)(?:(?:cli|review|issues|learn|kernel|checks)/[^'\"\\x60\\s$]*|api\\.mjs)['\"\\x60]",
+          "flags": "m",
+          "message": "imports a layer that the table of layers forbids for this file"
+        }
+      },
+      "scope": [
+        "src/judge/**"
+      ],
+      "instead": "import only the layers that the table of docs/decisions.md#layers-and-imports allows, or move the code to a layer that may import it"
+    },
+    {
+      "id": "S2-LAYER-KERNEL",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "No file under src/kernel/ has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by an optional new URL( and a specifier in single quotes, double quotes or backticks) whose specifier, written without a $, white space or quote, is one or more ./ or ../ steps (each with one or more slashes), optionally followed by a directory, one or more slashes, ../ and more steps, then an optional src/ with one or more slashes, then the file api.mjs or the directory cli, review, issues, learn or judge followed by a slash, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#layers-and-imports"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*(?:new\\s+URL\\s*\\(\\s*|)['\"\\x60])\\.\\.?/(?:\\.\\.?/|/)*(?:[^'\"\\x60\\s/.$][^'\"\\x60\\s/$]*/+\\.\\./(?:\\.\\.?/|/)*|)(?:src/+|)(?:(?:cli|review|issues|learn|judge)/[^'\"\\x60\\s$]*|api\\.mjs)['\"\\x60]",
+          "flags": "m",
+          "message": "imports a layer that the table of layers forbids for this file"
+        }
+      },
+      "scope": [
+        "src/kernel/**"
+      ],
+      "instead": "import only the layers that the table of docs/decisions.md#layers-and-imports allows, or move the code to a layer that may import it"
+    },
+    {
+      "id": "S2-LAYER-LEARN",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "No file under src/learn/ has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by an optional new URL( and a specifier in single quotes, double quotes or backticks) whose specifier, written without a $, white space or quote, is one or more ./ or ../ steps (each with one or more slashes), optionally followed by a directory, one or more slashes, ../ and more steps, then an optional src/ with one or more slashes, then the file api.mjs or the directory cli, review, issues or judge followed by a slash, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#layers-and-imports"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*(?:new\\s+URL\\s*\\(\\s*|)['\"\\x60])\\.\\.?/(?:\\.\\.?/|/)*(?:[^'\"\\x60\\s/.$][^'\"\\x60\\s/$]*/+\\.\\./(?:\\.\\.?/|/)*|)(?:src/+|)(?:(?:cli|review|issues|judge)/[^'\"\\x60\\s$]*|api\\.mjs)['\"\\x60]",
+          "flags": "m",
+          "message": "imports a layer that the table of layers forbids for this file"
+        }
+      },
+      "scope": [
+        "src/learn/**"
+      ],
+      "instead": "import only the layers that the table of docs/decisions.md#layers-and-imports allows, or move the code to a layer that may import it"
+    },
+    {
+      "id": "S2-LAYER-MODEL",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "Neither src/api.mjs nor a file under src/model/ has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by an optional new URL( and a specifier in single quotes, double quotes or backticks) whose specifier, written without a $, white space or quote, is one or more ./ or ../ steps (each with one or more slashes), optionally followed by a directory, one or more slashes, ../ and more steps, then an optional src/ with one or more slashes, then the file api.mjs or the directory cli, review, issues, learn, kernel, checks or judge followed by a slash, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#layers-and-imports"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*(?:new\\s+URL\\s*\\(\\s*|)['\"\\x60])\\.\\.?/(?:\\.\\.?/|/)*(?:[^'\"\\x60\\s/.$][^'\"\\x60\\s/$]*/+\\.\\./(?:\\.\\.?/|/)*|)(?:src/+|)(?:(?:cli|review|issues|learn|kernel|checks|judge)/[^'\"\\x60\\s$]*|api\\.mjs)['\"\\x60]",
+          "flags": "m",
+          "message": "imports a layer that the table of layers forbids for this file"
+        }
+      },
+      "scope": [
+        "src/api.mjs",
+        "src/model/**"
+      ],
+      "instead": "import only the layers that the table of docs/decisions.md#layers-and-imports allows, or move the code to a layer that may import it"
+    },
+    {
+      "id": "S2-LAYER-REVIEW",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "No file under src/review/ or src/issues/ has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by an optional new URL( and a specifier in single quotes, double quotes or backticks) whose specifier, written without a $, white space or quote, is one or more ./ or ../ steps (each with one or more slashes), optionally followed by a directory, one or more slashes, ../ and more steps, then an optional src/ with one or more slashes, then the file api.mjs or the directory cli or judge followed by a slash, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#layers-and-imports"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*(?:new\\s+URL\\s*\\(\\s*|)['\"\\x60])\\.\\.?/(?:\\.\\.?/|/)*(?:[^'\"\\x60\\s/.$][^'\"\\x60\\s/$]*/+\\.\\./(?:\\.\\.?/|/)*|)(?:src/+|)(?:(?:cli|judge)/[^'\"\\x60\\s$]*|api\\.mjs)['\"\\x60]",
+          "flags": "m",
+          "message": "imports a layer that the table of layers forbids for this file"
+        }
+      },
+      "scope": [
+        "src/issues/**",
+        "src/review/**"
+      ],
+      "instead": "import only the layers that the table of docs/decisions.md#layers-and-imports allows, or move the code to a layer that may import it"
+    },
+    {
+      "id": "S2-LOADERS",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "In no file under src/ or bin/ but src/checks/engines/suppressions.mjs, which holds the program text of the child that loads the typescript package of the checked repository, on no line whose first text after white space is not //, /* or *, within its first 400 characters, is there a call (the name, optional white space and an opening parenthesis) of createRequire, getBuiltinModule, process.binding, dlopen, _linkedBinding or Module._load, or createRequire as a whole word between braces, with at most 300 characters and no brace on each side of it, followed by optional white space, from, optional white space and node:module in single or double quotes.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#layers-and-imports"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?:\\bcreateRequire\\s*\\(|\\bgetBuiltinModule\\s*\\(|\\bprocess\\.binding\\s*\\(|\\bdlopen\\s*\\(|\\b_linkedBinding\\s*\\(|\\bModule\\._load\\s*\\(|\\{[^{}]{0,300}?\\bcreateRequire\\b[^{}]{0,300}\\}\\s*from\\s*['\"]node:module['\"])",
+          "flags": "m",
+          "message": "loads a module without an import"
+        }
+      },
+      "scope": [
+        "bin/**",
+        "src/**"
+      ],
+      "exclude": [
+        "src/checks/engines/suppressions.mjs"
+      ],
+      "instead": "import the module with import or from, as the table of docs/decisions.md#layers-and-imports allows"
+    },
+    {
+      "id": "S2-ONE-GLOB",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "In no file under src/ or bin/, on no line whose first text after white space is not //, /* or *, within its first 400 characters, is there a string in single quotes, double quotes or backticks that starts with a git pathspec magic :( whose word glob follows the ( directly or after at most 100 other characters without ) or a line break and a comma and is followed by a comma or ), a string that is exactly --glob-pathspecs, GIT_GLOB_PATHSPECS followed by optional white space and : or =, or in single or double quotes followed by optional white space and : or ], a call of matchesGlob (the name, optional white space and an opening parenthesis), matchesGlob as a whole word between braces, with at most 300 characters and no brace on each side of it, followed by optional white space, from, optional white space and node:path in single or double quotes, glob or globSync as a whole word between braces, with at most 300 characters and no brace on each side of it, followed by optional white space, from, optional white space and node:fs or node:fs/promises in single or double quotes, or a call .glob( or .globSync( of a method on any object, with optional white space before the parenthesis.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#one-glob-dialect"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?:['\"\\x60]:\\((?:[^\\)\\n]{0,100}?,|)glob[,\\)]|['\"\\x60]--glob-pathspecs['\"\\x60]|\\bGIT_GLOB_PATHSPECS\\s*[:=]|['\"]GIT_GLOB_PATHSPECS['\"]\\s*[:\\]]|\\bmatchesGlob\\s*\\(|\\{[^{}]{0,300}?\\bmatchesGlob\\b[^{}]{0,300}\\}\\s*from\\s*['\"]node:path['\"]|\\{[^{}]{0,300}?\\bglob(?:Sync|)\\b[^{}]{0,300}\\}\\s*from\\s*['\"]node:fs(?:/promises|)['\"]|\\.glob(?:Sync|)\\s*\\()",
+          "flags": "m",
+          "message": "passes a glob to git or uses a second glob matcher"
+        }
+      },
+      "scope": [
+        "bin/**",
+        "src/**"
+      ],
+      "instead": "match paths with matchGlob or matchAny of src/base/glob.mjs and give git literal paths only (:(literal) or --literal-pathspecs)"
+    },
+    {
+      "id": "S2-ONE-RUNNER",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "No file under src/ or bin/ but src/base/process.mjs, the one process runner, has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by a specifier in single quotes, double quotes or backticks) whose specifier is node:child_process, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#one-process-runner"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*['\"\\x60])node:child_process['\"\\x60]",
+          "flags": "m",
+          "message": "imports node:child_process outside the one process runner"
+        }
+      },
+      "scope": [
+        "bin/**",
+        "src/**"
+      ],
+      "exclude": [
+        "src/base/process.mjs"
+      ],
+      "instead": "start the program with run of src/base/process.mjs"
+    },
+    {
+      "id": "S2-ZERO-DEPS-IMPORTS",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "No file under src/ or bin/ has a static import or re-export (on a line that starts after white space with import, export or }, a specifier in single or double quotes after from, with at most 300 characters between that word and from, none of them a quote, a backtick, =, /, (, ), ; or a line break, and white space or line breaks between from and the specifier, or else a specifier in single or double quotes after import and spaces or tabs) or a dynamic import (import(, within the first 400 characters of a line whose first text after white space is not //, /* or *, and on any line directly after {, |, < or ( and at most 9 white space characters as in a type import, followed, with white space or line breaks between, by a specifier in single quotes, double quotes or backticks) whose specifier, written without a $, white space or quote, does not start with node:, ./ or ../, where a quoted message on a code line that holds such a text counts as an import.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#zero-runtime-dependencies"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "(?:^[ \\t]*(?:(?:import|export|\\})[^'\"\\x60\\n=/\\(\\);]{0,300}?from\\s*|import[ \\t]*)['\"]|(?:^(?![ \\t]*(?:/[/*]|\\*))[^\\n]{0,400}?(?<![\\w$.])|(?<=[{|<(]\\s{0,9}))import\\s*\\(\\s*['\"\\x60])(?!node:|\\.\\.?/)[^'\"\\x60\\s$]+['\"\\x60]",
+          "flags": "m",
+          "message": "imports a runtime dependency"
+        }
+      },
+      "scope": [
+        "bin/**",
+        "src/**"
+      ],
+      "instead": "use a node: module or code of the tool itself"
+    },
+    {
+      "id": "S2-ZERO-DEPS-KEYS",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "maintainers",
+      "law": "package.json has no key dependencies, optionalDependencies, peerDependencies, bundleDependencies or bundledDependencies.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#zero-runtime-dependencies"
+      },
+      "check": {
+        "engine": "pattern",
+        "options": {
+          "pattern": "\"(?:dependencies|optionalDependencies|peerDependencies|bundleDependencies|bundledDependencies)\"\\s*:",
+          "message": "declares a runtime dependency"
+        }
+      },
+      "scope": [
+        "package.json"
+      ],
+      "instead": "a tool that only develops or tests the tool goes into devDependencies; the tool itself uses node: modules only"
+    }
+  ]
+}

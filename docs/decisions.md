@@ -23,6 +23,9 @@ below it:
 
 An import is a `node:` module or a relative path. `src/api.mjs`, the public module, imports
 `model` and `base` only.
+A module of the tool loads code only by `import` or `export ... from`, never by `createRequire`,
+`getBuiltinModule`, `process.binding`, `dlopen` or `Module._load`, except where a file names its
+reason (the program text of a child process).
 
 **Why.** The judge must be small enough to trust: it imports only `model` and `base`, so it holds
 no check, no engine and nothing that starts a program of the checked repository. A layer that

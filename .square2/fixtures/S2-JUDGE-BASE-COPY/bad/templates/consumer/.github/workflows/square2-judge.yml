@@ -1,0 +1,10 @@
+name: square2-judge
+on:
+  pull_request:
+jobs:
+  judge-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          git -C square2-objects \
+            checkout --quiet "$HEAD"

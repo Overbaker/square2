@@ -1,0 +1,12 @@
+name: square2-judge
+on:
+  pull_request:
+jobs:
+  judge-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: extract the tool of the base
+        env:
+          BASE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git -C square2-objects archive --format=tar "$BASE" tools/square2 | tar -x -C "$tool"
