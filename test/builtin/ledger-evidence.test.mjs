@@ -207,3 +207,7 @@ test('the fingerprints of different faults differ', async () => {
   assert.ok(kinds.size >= 10, [...kinds].join('\n'));
   assert.equal(new Set(final.map((f) => f.fingerprint)).size, kinds.size);
 });
+
+test('replayPath names the replay report of a guardrail below .square2/replay', () => {
+  assert.equal(replayPath('S2-A-B'), '.square2/replay/S2-A-B.json');
+});

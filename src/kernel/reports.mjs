@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { isIsoDate } from '../base/clock.mjs';
-import { ToolError } from '../base/diagnostics.mjs';
+import { ToolError, valueText } from '../base/diagnostics.mjs';
 import { GitError, cleanHead, gitOutput, runGit } from '../base/git.mjs';
 import { validate } from '../base/schema.mjs';
 import { serializeReport } from './report.mjs';
@@ -66,7 +66,7 @@ const CLASSES_OF = Object.freeze({ observe: ['advisory'], enforce: ['new', 'base
  */
 function stateProblem(guardrails, findings) {
   for (const [id, stats] of Object.entries(guardrails)) {
-    if (stats.state !== 'observe' && stats.state !== 'enforce') return `holds guardrail ${id} in ${String(stats.state)}, which check does not run`;
+    if (stats.state !== 'observe' && stats.state !== 'enforce') return `holds guardrail ${id} in ${valueText(stats.state, { quote: false })}, which check does not run`;
     const allowed = CLASSES_OF[/** @type {'observe' | 'enforce'} */ (stats.state)];
     const off = ['new', 'baselined', 'excepted', 'advisory'].find((k) => !allowed.includes(k) && stats[k] !== 0);
     if (off !== undefined) return `counts ${stats[off]} ${off} for guardrail ${id}, which is in ${stats.state}`;
@@ -74,7 +74,7 @@ function stateProblem(guardrails, findings) {
   for (const f of findings) {
     if (!isRecord(f) || typeof f.guardrail !== 'string' || !Object.hasOwn(guardrails, f.guardrail)) continue;
     const state = guardrails[f.guardrail].state;
-    if (!CLASSES_OF[/** @type {'observe' | 'enforce'} */ (state)].includes(f.class)) return `has a finding of class ${String(f.class)} for guardrail ${f.guardrail}, which is in ${state}`;
+    if (!CLASSES_OF[/** @type {'observe' | 'enforce'} */ (state)].includes(f.class)) return `has a finding of class ${valueText(f.class, { quote: false })} for guardrail ${f.guardrail}, which is in ${state}`;
   }
   return null;
 }
@@ -89,9 +89,9 @@ function problemOf(report, sha) {
   if (!isRecord(report)) return 'is no JSON object';
   if (report.schema_version !== 2) return `is no report of version 2 (schema_version ${JSON.stringify(report.schema_version) ?? 'missing'})`;
   if (report.command !== 'check') return `is no report of check (command ${JSON.stringify(report.command) ?? 'missing'})`;
-  if (typeof report.head_sha !== 'string' || !SHA.test(report.head_sha)) return `has no commit id of 40 to 64 hex digits in head_sha (${String(report.head_sha)})`;
-  if (report.head_sha !== sha) return `reports ${String(report.head_sha)}, not ${sha}`;
-  if (report.exit_code !== 0 && report.exit_code !== 1) return `is no finished check (exit_code ${String(report.exit_code)})`;
+  if (typeof report.head_sha !== 'string' || !SHA.test(report.head_sha)) return `has no commit id of 40 to 64 hex digits in head_sha (${valueText(report.head_sha, { quote: false })})`;
+  if (report.head_sha !== sha) return `reports ${valueText(report.head_sha, { quote: false })}, not ${sha}`;
+  if (report.exit_code !== 0 && report.exit_code !== 1) return `is no finished check (exit_code ${valueText(report.exit_code, { quote: false })})`;
   if (!isIsoDate(report.today)) return 'has no UTC date in today';
   const guardrails = report.guardrails;
   if (!isRecord(guardrails)) return 'has no guardrails object';
@@ -101,7 +101,7 @@ function problemOf(report, sha) {
   }
   const errors = validate(report, reportSchema());
   if (errors.length > 0) return `does not match schemas/report.v2.json: ${errors[0].pointer || '/'} ${errors[0].message}`;
-  if (report.plan.mode !== 'all') return `is the report of a narrowed plan (mode ${String(report.plan.mode)})`;
+  if (report.plan.mode !== 'all') return `is the report of a narrowed plan (mode ${valueText(report.plan.mode, { quote: false })})`;
   if (report.plan.only.length > 0) return `names id globs in plan.only (${report.plan.only.join(', ')}) for a plan of mode all`;
   if (report.diagnostics.length > 0) return `holds ${report.diagnostics.length} diagnostic(s)`;
   const ids = Object.keys(guardrails).sort();
@@ -173,7 +173,7 @@ function writeWhole(path, text) {
  * @returns {string}
  */
 function why(err) {
-  return err instanceof Error ? err.message : String(err);
+  return err instanceof Error ? err.message : valueText(err, { quote: false });
 }
 
 /**

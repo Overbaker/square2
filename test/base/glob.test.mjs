@@ -410,3 +410,9 @@ test('globCanMatchBelow: whether a path below a directory can match a glob', asy
   for (const [dir, glob, expected] of cases) assert.equal(globCanMatchBelow(dir, glob), expected, `${dir}/ below ${glob}`);
   assert.throws(() => globCanMatchBelow('a', '/abs/*'), GlobError);
 });
+
+test('globProblem names a . segment after the leading ./ forms', () => {
+  for (const g of ['.', './.', 'apps/./x/**', 'apps/x/./**', 'apps/x/.', '*/./x', '././a/./b']) assert.equal(globProblem(g), 'has a . segment, which no path holds', g);
+  for (const g of ['./a/b', '././a/*', './.github/*', '.github/**', 'a/.hidden/**', '.../x']) assert.equal(globProblem(g), null, g);
+  assert.throws(() => matchGlob('apps/x/a.ts', 'apps/./x/**'), GlobError);
+});

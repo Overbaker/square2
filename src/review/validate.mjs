@@ -1,5 +1,5 @@
-import { sha256Hex } from '../core/fingerprint.mjs';
-import { isChangedLine } from '../git/changed-lines.mjs';
+import { sha256Hex } from '../base/fingerprint.mjs';
+import { isChangedLine } from './changed-lines.mjs';
 
 export const SEVERITIES = Object.freeze(['Blocker', 'Major', 'Minor', 'Nit']);
 export const STATUSES = Object.freeze(['pass', 'needs_changes', 'needs_clarification', 'not_reviewed']);
@@ -172,9 +172,9 @@ const RANK = /** @type {Record<string, number>} */ ({ Blocker: 0, Major: 1, Mino
  * findings; shown groups must be present and stage-consistent.
  * @param {{
  *   groups: { id: string, shown?: boolean }[],
- *   changedLines: import('../git/changed-lines.mjs').ChangedLines,
+ *   changedLines: import('./changed-lines.mjs').ChangedLines,
  *   maxFindings?: number,
- *   commitLines?: Map<string, import('../git/changed-lines.mjs').ChangedLines>,
+ *   commitLines?: Map<string, import('./changed-lines.mjs').ChangedLines>,
  *   commits?: string[],
  * }} ctx
  * With `commitLines` (calls mode: per-commit patches) every finding must

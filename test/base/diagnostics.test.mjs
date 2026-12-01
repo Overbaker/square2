@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import { EXIT_CANNOT_RUN, EXIT_FINDINGS, EXIT_OK, ToolError, escapeLine, formatDiagnostic, formatFinding } from '../../src/base/diagnostics.mjs';
+import { valueText } from '../../src/base/diagnostics.mjs';
 
 const ONE_LINE = /^\[[^\]]+\] .* — Instead: .*$/;
 const BREAKS = /[\n\r\u2028\u2029]/;
@@ -65,4 +66,27 @@ test('P14: ToolError#line gives exactly one line whatever message and instead ho
     }),
     { numRuns: 1000 },
   );
+});
+
+test('valueText names every value without throwing', () => {
+  const throwing = { toString() { throw new Error('no text'); } };
+  /** @type {Array<[unknown, string, string]>} */
+  const rows = [
+    ['a"b', '"a\\"b"', 'a"b'],
+    [7, '7', '7'],
+    [-0.5, '-0.5', '-0.5'],
+    [true, 'true', 'true'],
+    [null, 'null', 'null'],
+    [undefined, 'undefined', 'undefined'],
+    [[1, 2], 'a list', 'a list'],
+    [Object.create(null), 'an object', 'an object'],
+    [throwing, 'an object', 'an object'],
+    [() => 1, 'a function', 'a function'],
+    [10n, 'a big integer', 'a big integer'],
+    [Symbol('s'), 'a symbol', 'a symbol'],
+  ];
+  for (const [value, quoted, plain] of rows) {
+    assert.equal(valueText(value), quoted);
+    assert.equal(valueText(value, { quote: false }), plain);
+  }
 });

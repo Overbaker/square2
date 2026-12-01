@@ -1,5 +1,5 @@
-import { canonicalStringify } from '../core/canonical-json.mjs';
-import { sha256Hex } from '../core/fingerprint.mjs';
+import { canonicalStringify } from '../base/canonical-json.mjs';
+import { sha256Hex } from '../base/fingerprint.mjs';
 
 /**
  * @typedef {object} InputIdFields

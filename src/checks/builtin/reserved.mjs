@@ -3,6 +3,7 @@ import { join, posix } from 'node:path';
 import { compareStrings } from '../../base/canonical-json.mjs';
 import { ToolError } from '../../base/diagnostics.mjs';
 import { executable, GitError, isRegularFile, listIndex, runGit } from '../../base/git.mjs';
+import { isOsError } from '../../base/process.mjs';
 
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
 /** @typedef {import('../../model/architecture.mjs').Reserved} Reserved */
@@ -14,14 +15,6 @@ const MANIFEST = '.square2/architecture.json';
 
 /** The errors of a reserved directory that are faults of the tree. */
 const UNREADABLE = Object.freeze(['ENOENT', 'ENOTDIR']);
-
-/**
- * @param {unknown} err
- * @returns {err is NodeJS.ErrnoException & { code: string, errno: number }} whether it is an error of the operating system
- */
-function isOsError(err) {
-  return err instanceof Error && typeof (/** @type {any} */ (err).errno) === 'number' && typeof (/** @type {any} */ (err).code) === 'string';
-}
 
 /**
  * @template T

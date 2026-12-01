@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 
@@ -33,9 +34,18 @@ export function childEnv(env = process.env, extra = {}) {
 }
 
 /**
+ * @param {unknown} err
+ * @returns {err is NodeJS.ErrnoException & { code: string, errno: number }} whether it is an error of the operating system: a numeric errno and a text code
+ */
+export function isOsError(err) {
+  return err instanceof Error && typeof (/** @type {any} */ (err).errno) === 'number' && typeof (/** @type {any} */ (err).code) === 'string';
+}
+
+/**
  * @typedef {{ code: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string, timedOut?: boolean }} RunResult
  *   timedOut: true when the time limit passed before the program ended
- * @typedef {{ cwd: string, input?: string, timeoutMs?: number, extraEnv?: Record<string, string | undefined>, maxBuffer?: number }} RunOptions
+ * @typedef {{ cwd: string, input?: string, timeoutMs?: number, extraEnv?: Record<string, string | undefined>, env?: Record<string, string>, maxBuffer?: number }} RunOptions
+ *   input: written to standard input, which is then closed; env: the whole environment of the program, used as given in place of the allow-listed one
  * @typedef {(argv: string[], opts: RunOptions) => Promise<RunResult>} Run
  */
 
@@ -53,10 +63,12 @@ export const KILL_GRACE_MS = 1000;
  * gets SIGTERM and the output pipes are closed on this side; when it still runs
  * KILL_GRACE_MS later it gets SIGKILL, which it cannot ignore. The result of a
  * program stopped by the limit is always `{ code: null, signal, timedOut: true }`,
- * with the signal that ended it, or SIGTERM when it ended with an exit code.
+ * with the signal that ended it, or SIGTERM when it ended with an exit code. After an interrupt
+ * that onInterrupt handles, a program is started only by its cleanup; any other call never settles.
  * @type {Run}
  */
 export function run(argv, opts) {
+  if (stopping !== null && !cleanupScope.getStore()) return new Promise(() => {});
   const limit = opts.timeoutMs ?? 300_000;
   if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0 || limit > MAX_TIMEOUT_MS) {
     return Promise.reject(new RangeError(`timeoutMs must be a positive number of milliseconds up to ${MAX_TIMEOUT_MS}, not ${String(limit)}`));
@@ -77,7 +89,7 @@ export function run(argv, opts) {
     const child = execFile(
       argv[0],
       argv.slice(1),
-      { cwd: opts.cwd, env: childEnv(process.env, opts.extraEnv ?? {}), encoding: 'utf8', maxBuffer: opts.maxBuffer ?? 512 * 1024 * 1024, windowsHide: true, shell: false },
+      { cwd: opts.cwd, env: opts.env !== undefined ? { ...opts.env } : childEnv(process.env, opts.extraEnv ?? {}), encoding: 'utf8', maxBuffer: opts.maxBuffer ?? 512 * 1024 * 1024, windowsHide: true, shell: false },
       (err, stdout, stderr) => {
         clear();
         const e = /** @type {any} */ (err);
@@ -98,7 +110,9 @@ export function run(argv, opts) {
         reject(e);
       },
     );
-    child.on('exit', () => { exited = true; });
+    if (!cleanupScope.getStore()) started.add(child);
+    child.on('exit', () => { exited = true; started.delete(child); });
+    child.on('error', () => { started.delete(child); });
     soft = setTimeout(() => {
       if (!exited) {
         timedOut = true;
@@ -134,4 +148,119 @@ export async function mapConcurrent(items, fn, limit = availableParallelism()) {
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
   return out;
+}
+
+/** @type {Set<import('node:child_process').ChildProcess>} */
+const started = new Set();
+/** @type {NodeJS.Signals | null} */
+let stopping = null;
+const cleanupScope = new AsyncLocalStorage();
+/** The signals that onInterrupt handles. */
+const INTERRUPTS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
+
+/**
+ * @typedef {(() => void) & { readonly signal: NodeJS.Signals | null, finish: () => Promise<any> }} InterruptGuard
+ */
+
+/**
+ * @typedef {object} Guard
+ * @property {() => unknown} cleanup
+ * @property {Promise<unknown> | null} result the one run of the cleanup, once it started
+ * @property {'active' | 'taken' | 'removed'} state taken: a signal runs its cleanup
+ */
+
+/** @type {Guard[]} */
+const guards = [];
+let listening = false;
+
+/**
+ * @param {Guard} g
+ * @returns {Promise<unknown>} the one run of the cleanup of the guard, inside the scope of a cleanup
+ */
+function cleanupOf(g) {
+  g.result ??= Promise.resolve().then(() => cleanupScope.run(true, g.cleanup));
+  return g.result;
+}
+
+/**
+ * Stop a started program as the time limit does: the signal that it cannot ignore, and its pipes
+ * closed on this side, so that its call of `run` settles also when a child of it holds them.
+ * @param {import('node:child_process').ChildProcess} child
+ */
+function stop(child) {
+  child.kill('SIGKILL');
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+}
+
+/** @param {NodeJS.Signals} signal */
+function onSignal(signal) {
+  if (stopping !== null) return;
+  stopping = signal;
+  for (const child of started) stop(child);
+  const taken = guards.splice(0).reverse();
+  for (const g of taken) g.state = 'taken';
+  (async () => {
+    for (const g of taken) {
+      try {
+        await cleanupOf(g);
+      } catch {
+      }
+    }
+  })().finally(() => {
+    for (const s of INTERRUPTS) process.off(s, onSignal);
+    listening = false;
+    process.kill(process.pid, signal);
+  });
+}
+
+/** Take the listeners away once no guard is left, after the event loop had a turn to deliver a waiting signal. */
+function release() {
+  setImmediate(() => setImmediate(() => {
+    if (guards.length === 0 && listening && stopping === null) {
+      for (const s of INTERRUPTS) process.off(s, onSignal);
+      listening = false;
+    }
+  }));
+}
+
+/**
+ * While a piece of work runs: on the first SIGINT, SIGTERM or SIGHUP, stop every program that
+ * `run` started outside a cleanup and that still runs (SIGKILL, its pipes closed), run the cleanups
+ * of all guards that are active (the newest first, each once; a cleanup may start programs through
+ * `run`, and they are never stopped), and end the process by that same signal after the last
+ * cleanup ended. Further signals meanwhile are ignored. After the first signal `run` starts no
+ * program outside a cleanup. One set of listeners serves every guard; only these listeners are
+ * removed, and only after the event loop had a turn in which a waiting signal is delivered.
+ * @param {() => unknown} cleanup
+ * @returns {InterruptGuard} called: removes the guard without its cleanup; `finish()`: runs the
+ * cleanup once while the guard stays active, gives its result and then removes the guard (after a
+ * signal it does not settle: the process ends); `signal`: the signal being handled while the guard
+ * is active, or null
+ */
+export function onInterrupt(cleanup) {
+  /** @type {Guard} */
+  const guard = { cleanup, result: null, state: 'active' };
+  guards.push(guard);
+  if (!listening) {
+    for (const s of INTERRUPTS) process.on(s, onSignal);
+    listening = true;
+  }
+  const drop = () => {
+    if (guard.state !== 'active' || stopping !== null) return;
+    guard.state = 'removed';
+    const at = guards.indexOf(guard);
+    if (at >= 0) guards.splice(at, 1);
+    release();
+  };
+  const finish = async () => {
+    try {
+      return await cleanupOf(guard);
+    } finally {
+      if (stopping !== null) await new Promise(() => {});
+      drop();
+    }
+  };
+  const remove = Object.assign(() => drop(), { finish });
+  return /** @type {InterruptGuard} */ (Object.defineProperty(remove, 'signal', { get: () => (guard.state === 'removed' ? null : stopping), enumerable: true }));
 }

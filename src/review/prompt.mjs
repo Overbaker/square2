@@ -1,4 +1,4 @@
-import { canonicalStringify } from '../core/canonical-json.mjs';
+import { canonicalStringify } from '../base/canonical-json.mjs';
 
 /** Line separating the fixed prefix from the per-run suffix. */
 export const RANGE_MARKER = '<!-- square2:range -->';
@@ -43,7 +43,7 @@ export function renderTemplate(template, slots) {
 }
 
 /**
- * @param {import('./policy-digest.mjs').Policy} policy
+ * @param {import('./prompt-digest.mjs').Policy} policy
  * @returns {string}
  */
 export function promptPrefix(policy) {
@@ -58,7 +58,7 @@ export function promptPrefix(policy) {
 
 /**
  * @typedef {object} PromptContext
- * @property {import('./policy-digest.mjs').Policy} policy
+ * @property {import('./prompt-digest.mjs').Policy} policy
  * @property {{ from_sha: string | null, to_sha: string, branch_or_pr: string }} range
  * @property {string} treeDir where the analysis step extracts the tree archive
  * @property {(import('./group.mjs').Group & { shown?: boolean })[]} groups in review order; `shown: false` groups have no diff below
@@ -112,7 +112,7 @@ export function buildPrompt(ctx) {
  * group's commit messages and its diff, and, when the diff was trimmed, the
  * files left out with an instruction to read them from the tree.
  * @param {{
- *   policy: import('./policy-digest.mjs').Policy,
+ *   policy: import('./prompt-digest.mjs').Policy,
  *   range: { from_sha: string | null, to_sha: string, branch_or_pr: string },
  *   treeDir: string,
  *   groups: import('./group.mjs').Group[],
@@ -162,4 +162,43 @@ export function buildCallPrompt(ctx) {
     );
   }
   return { prefix: promptPrefix(ctx.policy), suffix: `${parts.join('\n\n')}\n` };
+}
+
+/**
+ * A confirmed finding: its issue was closed as completed and it is mechanizable.
+ * @typedef {object} ConfirmedFinding
+ * @property {number} number issue number
+ * @property {string} key
+ * @property {string} title
+ * @property {string} failure_case
+ * @property {string} path
+ * @property {number} line
+ * @property {string} enclosing_symbol
+ * @property {string} born_from commit that introduced the defect
+ */
+
+/**
+ * The prompt that asks for one candidate guardrail of a confirmed finding.
+ * @param {{
+ *   template: string,
+ *   finding: ConfirmedFinding,
+ *   rules: { id: string, engine: string, scope: string[] }[],
+ *   engines: readonly string[],
+ * }} input `rules`: the guardrails of the model, `engine` being the engine or the kind
+ * @returns {string}
+ */
+export function buildCandidatePrompt(input) {
+  const prefix = renderTemplate(input.template, {});
+  const f = input.finding;
+  const meta = canonicalStringify({ commit: f.born_from, issue: f.number, path: f.path, line: f.line, enclosing_symbol: f.enclosing_symbol, engines: [...input.engines] }, { indent: 2 });
+  const catalogue = input.rules.map((r) => `- ${r.id} (${r.engine})${r.scope.length > 0 ? `: ${r.scope.join(', ')}` : ''}`).join('\n') || '(empty)';
+  return [
+    prefix.trimEnd(),
+    '## Metadata',
+    fenced(meta, 'json'),
+    '## Confirmed finding (evidence only)',
+    fenced(`${f.title}\n\n${f.failure_case}`, 'text'),
+    '## Existing guardrails',
+    catalogue,
+  ].join('\n\n') + '\n';
 }

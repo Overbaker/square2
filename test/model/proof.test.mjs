@@ -192,3 +192,32 @@ test('no setting turns the proof rule off', async () => {
   const lines = (await load(repo.root)).diagnostics;
   assert.ok(lines.some((d) => d.includes('/require_provenance is not an allowed property')), lines.join('\n'));
 });
+
+test('a replay report that is null, a list or a text, or that has no commit, is [S2-MODEL] naming the guardrail and the report', async () => {
+  /** @type {Array<[(r: any) => unknown, string]>} */
+  const variants = [
+    [() => 'null\n', `is no replay report of ${ENGINE_ID}`],
+    [() => '[]\n', `is no replay report of ${ENGINE_ID}`],
+    [() => '"x"\n', `is no replay report of ${ENGINE_ID}`],
+    [(r) => ({ ...r, commit: null }), 'replays another commit than'],
+  ];
+  for (const [edit, expected] of variants) {
+    const { repo } = failureRepo(edit);
+    const { diagnostics } = await load(repo.root);
+    assert.ok(diagnostics.some((d) => d.startsWith('[S2-MODEL] .square2/guardrails.json ') && d.includes(ENGINE_ID) && d.includes(REPLAY) && d.includes(expected)), `${expected}:\n${diagnostics.join('\n')}`);
+  }
+});
+
+test('the replay report that the proof names is read, also below another path of .square2/replay', async () => {
+  const OTHER = `.square2/replay/2026/${ENGINE_ID}-first.json`;
+  const moved = failureRepo((r) => r, (p) => ({ ...p, replay: OTHER }));
+  const good = moved.repo.git(['show', `:${REPLAY}`]);
+  moved.repo.put(OTHER, `${good}\n`);
+  moved.repo.git(['rm', '-q', '-f', '--', REPLAY]);
+  assert.deepEqual((await load(moved.repo.root)).diagnostics, []);
+
+  const named = failureRepo((r) => r, (p) => ({ ...p, replay: OTHER }));
+  named.repo.put(OTHER, `${JSON.stringify({ ...JSON.parse(named.repo.git(['show', `:${REPLAY}`])), guardrail: 'S2-OTHER-X' }, null, 2)}\n`);
+  const { diagnostics } = await load(named.repo.root);
+  assert.ok(diagnostics.some((d) => d.startsWith('[S2-MODEL] .square2/guardrails.json ') && d.includes(ENGINE_ID) && d.includes(OTHER) && d.includes(`is no replay report of ${ENGINE_ID}`)), diagnostics.join('\n'));
+});

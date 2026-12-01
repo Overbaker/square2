@@ -140,6 +140,7 @@ export function guardrailProblems(g) {
     for (const glob of globs ?? []) {
       const problem = globProblem(glob);
       if (problem) fail(`${field} glob ${JSON.stringify(glob)} ${problem}`);
+      else if (glob.normalize('NFC') !== glob) fail(`${field} glob ${JSON.stringify(glob)} is not in the composed form of Unicode (NFC), so it matches no path`);
     }
   }
   return out;

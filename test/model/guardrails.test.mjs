@@ -6,6 +6,8 @@ import {
 } from '../../src/model/guardrails.mjs';
 import { MODEL_FILES, readModelTexts } from '../../src/model/load.mjs';
 import { ENGINE_ID, TODAY, baseModel, engineGuardrail, modelTexts } from '../support/model-fixture.mjs';
+import { formatModelFile } from '../../src/model/load.mjs';
+import { matchGlob } from '../../src/base/glob.mjs';
 
 const LINE = /^\[S2-MODEL\] [^\n]+ — Instead: [^\n]+$/;
 
@@ -211,4 +213,94 @@ test('review and lock files are checked by the schema', () => {
   assertRejected(parse((m) => { m.review = { schema_version: 2, escapes: { enabled: true } }; }), '/escapes is not an allowed property');
   assert.deepEqual(parse((m) => { m.lock = { version: '0.2.0', commit: 'abc', tree_sha256: 'f'.repeat(64) }; }).lock, { version: '0.2.0', commit: 'abc', tree_sha256: 'f'.repeat(64) });
   assertRejected(parse((m) => { m.lock = { version: '0.2.0', commit: 'abc' }; }), '.square2/lock.json / lacks required property "tree_sha256"');
+});
+
+test('require_reason is kept on the loaded guardrail', () => {
+  const res = parseEngine((g) => { g.check = { engine: 'suppressions' }; g.require_reason = true; });
+  assert.deepEqual(res.diagnostics, []);
+  assert.equal(res.guardrails.find((g) => g.id === ENGINE_ID)?.require_reason, true);
+});
+
+test('an absolute scope, a scope that leaves the repository and an exclude with a .. segment are [S2-MODEL]', () => {
+  assertRejected(parseEngine((g) => { g.scope = ['/abs/**']; }), '.square2/guardrails.json /guardrails/1/scope/0 must match');
+  assertRejected(parseEngine((g) => { g.scope = ['../x/**']; }), '.square2/guardrails.json /guardrails/1/scope/0 must match');
+  assertRejected(parseEngine((g) => { g.exclude = ['a/../b']; }), '.square2/guardrails.json /guardrails/1/exclude/0 must match');
+});
+
+test('an empty exclude list is valid and kept', () => {
+  const res = parseEngine((g) => { g.exclude = []; });
+  assert.deepEqual(res.diagnostics, []);
+  assert.deepEqual(res.guardrails.find((g) => g.id === ENGINE_ID)?.exclude, []);
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/model.v2.json', import.meta.url), 'utf8'));
+  assert.equal(schema.$defs.guardrail.properties.exclude.minItems, undefined);
+});
+
+test('the schema refuses wrong types and shapes in guardrails.json and policy.json, each with its pointer', () => {
+  const INSTEAD = ' — Instead: fix the entry so that it matches schemas/model.v2.json';
+  /** @param {import('../support/model-fixture.mjs').ModelSpec} m */
+  const engine = (m) => /** @type {Record<string, any>} */ (m.guardrails.find((g) => g.id === ENGINE_ID));
+  /** @type {Array<[string, (m: import('../support/model-fixture.mjs').ModelSpec) => void, ((t: Record<string, any>) => void) | null, string]>} */
+  const rows = [
+    ['an unknown key at the top of guardrails.json', () => {}, (t) => { t.guardrails = formatModelFile({ ...JSON.parse(t.guardrails), colour: 'red' }); },
+      '.square2/guardrails.json /colour is not an allowed property'],
+    ['a guardrails.json without the list of guardrails', () => {}, (t) => { t.guardrails = formatModelFile({ schema_version: 2 }); },
+      '.square2/guardrails.json / lacks required property "guardrails"'],
+    ['a guardrails.json whose top is a list', () => {}, (t) => { t.guardrails = formatModelFile([]); },
+      '.square2/guardrails.json / must be object (is array)'],
+    ['an owner that is a number', (m) => { engine(m).owner = 5; }, null,
+      '.square2/guardrails.json /guardrails/1/owner must be string (is integer)'],
+    ['an exclude that is a number', (m) => { engine(m).exclude = 3; }, null,
+      '.square2/guardrails.json /guardrails/1/exclude must be array (is integer)'],
+    ['an engine that is no text', (m) => { engine(m).check.engine = 5; }, null,
+      '.square2/guardrails.json /guardrails/1/check must match any of 2 alternatives (/guardrails/1/check/engine must be string (is integer); /guardrails/1/check lacks required property "external")'],
+    ['options that are a list', (m) => { engine(m).check.options = []; }, null,
+      '.square2/guardrails.json /guardrails/1/check must match any of 2 alternatives (/guardrails/1/check/options must be object (is array); /guardrails/1/check lacks required property "external")'],
+    ['approvers that is a text', (m) => { /** @type {any} */ (m.policy).approvers = 'alice'; }, null,
+      '.square2/policy.json /approvers must be array (is string)'],
+    ['an empty command of the engine ruff', (m) => { /** @type {any} */ (m.policy).engines = { ruff: { command: [] } }; }, null,
+      '.square2/policy.json /engines/ruff/command must have at least 1 item(s)'],
+  ];
+  for (const [name, edit, editTexts, line] of rows) {
+    const m = baseModel();
+    edit(m);
+    const texts = /** @type {Record<string, any>} */ (textsOf(m));
+    if (editTexts) editTexts(texts);
+    assert.deepEqual(readModelTexts(texts, { today: TODAY }).diagnostics, [`[S2-MODEL] ${line}${INSTEAD}`], name);
+  }
+});
+
+test('scope and exclude globs with a . segment, outside the repository or not in NFC are refused; ./ and NFC globs load and match', () => {
+  /** @param {'scope' | 'exclude'} field @param {string} glob */
+  const loadWith = (field, glob) => parseEngine((g) => { g[field] = [glob]; });
+  const SCHEMA = ' — Instead: fix the entry so that it matches schemas/model.v2.json';
+  const RECORD = ' — Instead: fix the guardrail record; schemas/model.v2.json and docs/reference.md describe it';
+  /** @type {Array<['scope' | 'exclude', string]>} */
+  const bySchema = [
+    ['scope', './apps//café/**'],
+    ['scope', 'apps/./x/**'],
+    ['scope', 'apps/x/./**'],
+    ['scope', '../x/**'],
+    ['scope', '/abs/**'],
+    ['exclude', 'a/../b'],
+    ['exclude', 'apps/./x/**'],
+  ];
+  for (const [field, glob] of bySchema) {
+    const res = loadWith(field, glob);
+    assert.equal(res.diagnostics.length, 1, `${field} ${JSON.stringify(glob)}: ${res.diagnostics.join(' | ')}`);
+    assert.ok(res.diagnostics[0].startsWith(`[S2-MODEL] .square2/guardrails.json /guardrails/1/${field}/0 must match ^`), res.diagnostics[0]);
+    assert.ok(res.diagnostics[0].endsWith(SCHEMA), res.diagnostics[0]);
+  }
+  for (const field of /** @type {const} */ (['scope', 'exclude'])) {
+    assert.deepEqual(loadWith(field, 'apps/café/**').diagnostics, [
+      `[S2-MODEL] .square2/guardrails.json guardrail ${ENGINE_ID} ${field} glob "apps/café/**" is not in the composed form of Unicode (NFC), so it matches no path${RECORD}`,
+    ]);
+  }
+  for (const glob of ['./apps/café/**', 'apps/café/**']) {
+    const res = loadWith('scope', glob);
+    assert.deepEqual(res.diagnostics, [], glob);
+    const scope = /** @type {string[]} */ (res.guardrails.find((g) => g.id === ENGINE_ID)?.scope);
+    assert.deepEqual(scope, [glob]);
+    assert.equal(matchGlob('apps/café/a.ts', scope[0]), true, glob);
+    assert.equal(matchGlob('apps/cafe/a.ts', scope[0]), false, glob);
+  }
 });

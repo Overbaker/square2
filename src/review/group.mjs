@@ -1,6 +1,6 @@
-import { globMatch } from '../core/exceptions.mjs';
-import { parseTrailers } from '../git/trailers.mjs';
-import { looksSecret } from './render.mjs';
+import { matchGlob } from '../base/glob.mjs';
+import { parseTrailers } from './trailers.mjs';
+import { looksSecret } from '../base/secrets.mjs';
 
 /**
  * @typedef {object} Group
@@ -71,7 +71,7 @@ export function changeIdOf(commit, pattern = CHANGE_ID_PATTERN, trailers = []) {
  * else by the first-parent merge that brought the commit in; else one group
  * per commit. Groups touching `riskPaths` come first, then range order.
  * @param {{
- *   commits: (import('../git/diff.mjs').Commit & { paths: string[] })[],
+ *   commits: (import('../base/git/diff.mjs').Commit & { paths: string[] })[],
  *   merges: Map<string, string[]>,
  *   riskPaths: string[],
  *   changeIdPattern?: RegExp,
@@ -106,7 +106,7 @@ export function groupCommits(input) {
     g.paths = [...new Set([...g.paths, ...c.paths])].sort();
     groups.set(id, g);
   });
-  const list = [...groups.values()].map((g) => ({ ...g, risk: g.paths.some((p) => input.riskPaths.some((r) => globMatch(r, p))) }));
+  const list = [...groups.values()].map((g) => ({ ...g, risk: g.paths.some((p) => input.riskPaths.some((r) => matchGlob(p, r))) }));
   list.sort((a, b) => Number(b.risk) - Number(a.risk) || a.order - b.order);
   return list.map(({ order: _o, ...g }) => g);
 }

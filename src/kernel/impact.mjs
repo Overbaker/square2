@@ -6,7 +6,7 @@ import { ToolError, escapeLine, formatDiagnostic } from '../base/diagnostics.mjs
 import { looksSecret } from '../base/secrets.mjs';
 import { GitError, isShallow, listFiles, resolveBase, runGit } from '../base/git.mjs';
 import { matchAny, matchGlob } from '../base/glob.mjs';
-import { run as processRun } from '../base/process.mjs';
+import { isOsError, run as processRun } from '../base/process.mjs';
 import { discoverJourneys } from '../checks/builtin/journeys.mjs';
 import { PNPM_ENV, PNPM_OPTIONS, TOOL_TIMEOUT_MS, discoverMembers, shown, toolCandidates } from '../checks/builtin/units.mjs';
 import { realRoot } from '../checks/engine-util.mjs';
@@ -105,14 +105,6 @@ const UV_PYTHON_FIND = Object.freeze(['python', 'find', '--system', '--no-projec
 /** @param {unknown} err */
 function isDoubt(err) {
   return err instanceof ToolError || err instanceof GitError;
-}
-
-/**
- * @param {unknown} err
- * @returns {err is NodeJS.ErrnoException & { code: string, errno: number }} whether it is an error of the operating system
- */
-function isOsError(err) {
-  return err instanceof Error && typeof (/** @type {any} */ (err).errno) === 'number' && typeof (/** @type {any} */ (err).code) === 'string';
 }
 
 /**

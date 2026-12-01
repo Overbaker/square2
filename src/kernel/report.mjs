@@ -398,6 +398,6 @@ export function markdownSummary({ exitCode, stats, lines }) {
     }
     out.push('');
   }
-  if (lines.length > 0) out.push('```text', ...lines.map((l) => escapeLine(l).replace(/```/g, '`​``')), '```', '');
+  if (lines.length > 0) out.push('```text', ...lines.map((l) => escapeLine(l).replace(/```/g, '`\u200b``')), '```', '');
   return out.join('\n').trimEnd() + '\n';
 }

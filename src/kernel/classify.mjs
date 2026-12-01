@@ -1,6 +1,6 @@
 import { compareStrings } from '../base/canonical-json.mjs';
 import { ClockError, epochDay } from '../base/clock.mjs';
-import { ToolError } from '../base/diagnostics.mjs';
+import { ToolError, valueText } from '../base/diagnostics.mjs';
 import { GlobError, matchGlob } from '../base/glob.mjs';
 import { splitByExpiry } from '../model/evidence.mjs';
 import { compareFindings } from './finding.mjs';
@@ -87,23 +87,15 @@ function isRecord(value) {
 }
 
 /**
- * @param {unknown} value
- * @returns {string}
- */
-function shown(value) {
-  return typeof value === 'string' ? JSON.stringify(value) : String(value);
-}
-
-/**
  * @param {unknown} date
  * @param {string} what
  */
 function checkDate(date, what) {
-  if (typeof date !== 'string') throw wrongInput(`${what} is not a date (YYYY-MM-DD): ${shown(date)}`);
+  if (typeof date !== 'string') throw wrongInput(`${what} is not a date (YYYY-MM-DD): ${valueText(date)}`);
   try {
     epochDay(date);
   } catch (err) {
-    if (err instanceof ClockError) throw wrongInput(`${what} is not a date (YYYY-MM-DD): ${shown(date)}`, err);
+    if (err instanceof ClockError) throw wrongInput(`${what} is not a date (YYYY-MM-DD): ${valueText(date)}`, err);
     throw err;
   }
 }
@@ -118,7 +110,7 @@ function idSet(ids, name) {
   /** @type {Set<string>} */
   const out = new Set();
   for (const id of ids) {
-    if (typeof id !== 'string') throw wrongInput(`${name} holds ${shown(id)}, which is no guardrail id`);
+    if (typeof id !== 'string') throw wrongInput(`${name} holds ${valueText(id)}, which is no guardrail id`);
     out.add(id);
   }
   return out;
@@ -249,11 +241,13 @@ export function classify(input) {
 }
 
 /**
- * @param {BaselineEntry} e
+ * @param {{ guardrail: unknown, path: unknown, subject: unknown }} e
  * @returns {string}
  */
 function describe(e) {
-  return `${e.guardrail} ${e.path} (${e.subject})`;
+  /** @param {unknown} v */
+  const part = (v) => valueText(v, { quote: false });
+  return `${part(e.guardrail)} ${part(e.path)} (${part(e.subject)})`;
 }
 
 /**
@@ -267,7 +261,7 @@ export function mergeEntries(entries) {
   const map = new Map();
   for (const e of entries) {
     if (!Number.isSafeInteger(e.count) || e.count < 1) {
-      throw new ToolError(ENGINE_FAILED, `the baseline entry ${describe(e)} has the count ${String(e.count)}, which is no whole number of 1 or more`, BASELINE_INSTEAD);
+      throw new ToolError(ENGINE_FAILED, `the baseline entry ${describe(e)} has the count ${valueText(e.count)}, which is no whole number of 1 or more`, BASELINE_INSTEAD);
     }
     const prev = map.get(e.fingerprint);
     if (!prev) {
@@ -275,7 +269,7 @@ export function mergeEntries(entries) {
       continue;
     }
     if (prev.guardrail !== e.guardrail || prev.path !== e.path || prev.subject !== e.subject) {
-      throw new ToolError(ENGINE_FAILED, `the baseline lists the fingerprint ${e.fingerprint} for ${describe(prev)} and for ${describe(e)}`, BASELINE_INSTEAD);
+      throw new ToolError(ENGINE_FAILED, `the baseline lists the fingerprint ${valueText(e.fingerprint, { quote: false })} for ${describe(prev)} and for ${describe(e)}`, BASELINE_INSTEAD);
     }
     const sum = prev.count + e.count;
     if (!Number.isSafeInteger(sum)) throw new ToolError(ENGINE_FAILED, `the counts of ${describe(e)} add up past the safe integer range`, BASELINE_INSTEAD);
@@ -327,7 +321,7 @@ export function grow(baseline, classification, { approval, approvals }) {
       continue;
     }
     if (e.guardrail !== f.guardrail || e.path !== f.path || e.subject !== f.subject) {
-      throw new ToolError(ENGINE_FAILED, `the baseline lists the fingerprint ${f.fingerprint} for ${describe(e)}, the finding is ${f.guardrail} ${f.path} (${f.subject})`, BASELINE_INSTEAD);
+      throw new ToolError(ENGINE_FAILED, `the baseline lists the fingerprint ${valueText(f.fingerprint, { quote: false })} for ${describe(e)}, the finding is ${describe(f)}`, BASELINE_INSTEAD);
     }
     if (!Number.isSafeInteger(e.count + 1)) {
       return { baseline, problem: `the count of ${describe(e)} would leave the safe integer range` };

@@ -200,3 +200,9 @@ test('shrink never raises a count above what the entry had', () => {
   assert.deepEqual(shrink(baseline, { stale: [{ ...e, found: 1 }] }).entries, [{ ...e, count: 1 }]);
   assert.deepEqual(shrink(baseline, { stale: [{ ...e, found: 0 }] }).entries, []);
 });
+
+test('a finding that is a list is S2-ENGINE-FAILED', () => {
+  assert.throws(() => finalizeFindings(/** @type {any} */ ([[]]), G), engineFailed());
+  const list = Object.assign([], { guardrail: VENDOR, path: 'a.ts', subject: 's', line: 1 });
+  assert.throws(() => finalizeFindings(/** @type {any} */ ([list]), G), engineFailed(/^finding 0 must be an object$/));
+});

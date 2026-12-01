@@ -1,5 +1,5 @@
-import { canonicalStringify } from '../core/canonical-json.mjs';
-import { sha256Hex } from '../core/fingerprint.mjs';
+import { canonicalStringify } from '../base/canonical-json.mjs';
+import { sha256Hex } from '../base/fingerprint.mjs';
 import { SecretError, digestMarker, findingMarker, noMentions, parseTarget, renderCandidateNote, renderDigest, renderGateIssue, renderOverflow, renderReappeared, renderResolved, renderReviewIssue, renderSeenAgain, targetMarker } from '../review/render.mjs';
 import { findingKey, normalizeTitle } from '../review/validate.mjs';
 
@@ -87,12 +87,12 @@ function renderBody(item, inputId, action) {
 }
 
 /**
- * Gate run identity: one per repository, branch, head and catalogue.
- * @param {{ repo: string, branch: string, head_sha: string, catalogue_digest: string, test: boolean, nonce?: string }} g
+ * Gate run identity: one per repository, branch, head and model.
+ * @param {{ repo: string, branch: string, head_sha: string, model_digest: string, test: boolean, nonce?: string }} g
  * @returns {string}
  */
 export function gateInputId(g) {
-  return sha256Hex(canonicalStringify({ kind: 'gate', repo: g.repo, branch: g.branch, head_sha: g.head_sha, catalogue_digest: g.catalogue_digest, test: g.test, nonce: g.nonce ?? null }));
+  return sha256Hex(canonicalStringify({ kind: 'gate', repo: g.repo, branch: g.branch, head_sha: g.head_sha, model_digest: g.model_digest, test: g.test, nonce: g.nonce ?? null }));
 }
 
 /**
@@ -108,19 +108,25 @@ export function gateKey(fingerprint, testNonce) {
 }
 
 /**
- * Items for every new violation of a gate report (unique by fingerprint).
- * @param {any} report square2-report.json
+ * Items for every finding of class `new` of a report of `check` (version 2), of any kind of
+ * guardrail, unique by fingerprint; a finding without a line counts its occurrences.
+ * @param {any} report the report that `check --report` writes
  * @param {{ test?: boolean, nonce?: string, language?: 'en' | 'zh' }} [opts]
  * @returns {Item[]}
  */
 export function gateItems(report, opts = {}) {
   /** @type {Item[]} */
   const items = [];
-  const seen = new Set();
   const sha = String(report.head_sha ?? 'unknown');
-  for (const v of Array.isArray(report.new_violations) ? report.new_violations : []) {
-    if (seen.has(v.fingerprint)) continue;
-    seen.add(v.fingerprint);
+  const fresh = (Array.isArray(report.findings) ? report.findings : []).filter((/** @type {any} */ f) => f && f.class === 'new');
+  /** @type {Map<string, number>} */
+  const counts = new Map();
+  for (const f of fresh) counts.set(f.fingerprint, (counts.get(f.fingerprint) ?? 0) + 1);
+  const seen = new Set();
+  for (const f of fresh) {
+    if (seen.has(f.fingerprint)) continue;
+    seen.add(f.fingerprint);
+    const v = { rule_id: String(f.guardrail), path: String(f.path), line: f.line ?? null, message: String(f.message), fingerprint: String(f.fingerprint), count: counts.get(f.fingerprint) ?? 1 };
     const text = renderGateIssue(v, { sha, language: opts.language });
     items.push({
       key: gateKey(v.fingerprint, opts.test ? opts.nonce ?? 'test' : undefined),
@@ -128,10 +134,10 @@ export function gateItems(report, opts = {}) {
       title: text.title,
       body: text.body,
       labels: [LABEL, GATE_LABEL, ...(opts.test ? [TEST_LABEL] : [])],
-      label: String(v.rule_id),
+      label: v.rule_id,
       commit: sha,
       seen: '',
-      rule_id: String(v.rule_id),
+      rule_id: v.rule_id,
     });
   }
   return items;
@@ -248,13 +254,11 @@ async function commentOnce(gh, cache, number, marker, body) {
  * @property {Item[]} items in priority order (overflow is the tail)
  * @property {number} [cap] max_new_issues_per_run
  * @property {string[]} notify logins mentioned in the digest only
- * @property {{ observed: Set<string>, baselined: Set<string>, rules: Set<string> }} [resolveGate] close open gate issues not observed and not baselined (configured branch only)
+ * @property {{ observed: Set<string>, baselined: Set<string>, rules: Set<string> }} [resolveGate] close open gate issues not observed and not baselined (configured branch only); `rules`: the guardrails that the check judged
  * @property {{ key: string, commit: string, evidence?: string | string[] }[]} [resolved] review issues the resolution pass found resolved
  * @property {{ key: string, rule_id: string, body: string, fires_born_from: boolean, fires_parent: boolean }[]} [candidates] rule candidates for closed review issues
  * @property {import('../review/render.mjs').DigestExtras} [extras] review details for the digest
  * @property {{ key: string, path: string }[]} [retarget] open review issues whose file was renamed: their target marker moves to the new path
- * @property {number} [configuredCap] the configured max_new_issues_per_run when `cap` is what remained of it (shown separately in the overflow note)
- * @property {{ key: string, title: string, label: string }[]} [overflowFirst] items the caller could not file under the shared cap (escapes), listed first in the overflow note
  */
 
 /**
@@ -289,7 +293,7 @@ export async function publish(input) {
   /** @type {Change[]} */
   const changes = [];
   /** @type {PublishResult['overflow']} */
-  const overflow = [...(input.overflowFirst ?? [])];
+  const overflow = [];
   let created = 0;
   /**
    * @param {Change['action']} action
@@ -439,9 +443,9 @@ export async function publish(input) {
   }
 
   if (overflow.length > 0) {
-    await input.state.commentOnce(`<!-- square2:overflow:${run.inputId} -->`, renderOverflow({ inputId: run.inputId, overflow, cap: input.configuredCap ?? cap, remaining: cap, language: run.language }));
+    await input.state.commentOnce(`<!-- square2:overflow:${run.inputId} -->`, renderOverflow({ inputId: run.inputId, overflow, cap, language: run.language }));
   }
-  const asks = (input.extras?.questions?.length ?? 0) + (input.extras?.suggestions?.length ?? 0) + (input.extras?.notes?.length ?? 0) + (input.extras?.escapes?.length ?? 0);
+  const asks = (input.extras?.questions?.length ?? 0) + (input.extras?.suggestions?.length ?? 0) + (input.extras?.notes?.length ?? 0);
   const wantDigest = run.kind === 'gate' ? changes.some((c) => c.action === 'created' || c.action === 'reopened') : changes.length > 0 || asks > 0;
   let digest = false;
   if (wantDigest) {

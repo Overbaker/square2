@@ -4,6 +4,7 @@ import { isAbsolute, join, posix, relative } from 'node:path';
 import { ToolError } from '../../base/diagnostics.mjs';
 import { isRegularFile } from '../../base/git.mjs';
 import { matchGlob } from '../../base/glob.mjs';
+import { isOsError } from '../../base/process.mjs';
 import { directoriesOf } from '../../model/architecture.mjs';
 import { realRoot } from '../engine-util.mjs';
 
@@ -143,8 +144,9 @@ function lastLine(text) {
 }
 
 /**
- * Start the first candidate of a tool that exists. A missing tool, one that cannot start and one
- * stopped by a signal or the time limit are `S2-TOOL`; the exit code is for the caller.
+ * Start the first candidate of a tool that exists. A missing tool, one that cannot start, one whose
+ * output passes the limit and one stopped by a signal or the time limit are `S2-TOOL`; the exit code
+ * is for the caller. Any other error of the runner is a fault of the tool and is not caught.
  * @param {CheckContext} ctx
  * @param {Roots} roots
  * @param {'pnpm' | 'tsc' | 'uv'} tool
@@ -163,8 +165,9 @@ async function runTool(ctx, roots, tool, args, cwd, instead, extraEnv, label = `
       res = await ctx.run([...prefix, ...args], { cwd, timeoutMs: TOOL_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, ...(extraEnv ? { extraEnv: { ...extraEnv } } : {}) });
     } catch (err) {
       const e = /** @type {any} */ (err);
-      if (e && e.code === 'ENOENT') continue;
-      throw toolError(`${label} could not run: ${e instanceof Error ? e.message : String(e)}`, instead);
+      if (!isOsError(err) && !(err instanceof Error && e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')) throw err;
+      if (e.code === 'ENOENT') continue;
+      throw toolError(`${label} could not run: ${e.message}`, instead);
     }
     if (res && res.timedOut === true) {
       throw toolError(`${label} was stopped by the time limit of ${TOOL_TIMEOUT_MS / 1000} s`, instead);

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, lstatSync, openSync, readSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { childEnv, run } from './process.mjs';
+import { childEnv, isOsError, run } from './process.mjs';
 
 export class GitError extends Error {
   /**
@@ -47,7 +47,9 @@ export function gitEnv(base = process.env) {
 /**
  * Run `git -c core.hooksPath=<null device> -C <dir> <args>` through the one process runner:
  * no shell, the environment of gitEnv, standard input closed after `input`. Resolves with the
- * exit code; rejects with GitError when git cannot be started or ends by a signal or the time limit.
+ * exit code; rejects with GitError when git cannot be started (an error of the operating system),
+ * prints more than the output limit, or ends by a signal or the time limit. Any other error of the
+ * runner is a fault of the tool and is not caught.
  * @param {string} dir
  * @param {string[]} args
  * @param {{ input?: string, maxBuffer?: number, config?: string[], timeoutMs?: number }} [opts] `config` adds `-c` pairs
@@ -61,7 +63,9 @@ export async function runGit(dir, args, opts = {}) {
   try {
     res = await run(['git', ...pre, '-C', at, ...args], { cwd: at, input: opts.input, maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024, timeoutMs: opts.timeoutMs, extraEnv: gitEnv() });
   } catch (err) {
-    throw new GitError(`cannot run git: ${/** @type {Error} */ (err).message}`, { code: null, stderr: '' });
+    const e = /** @type {any} */ (err);
+    if (!isOsError(err) && !(err instanceof Error && e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')) throw err;
+    throw new GitError(`cannot run git: ${e.message}`, { code: null, stderr: '' });
   }
   if (res.code === null) throw new GitError(`git ${args[0] ?? ''} ended by ${res.signal ?? 'a signal'}`, { code: null, stderr: res.stderr });
   return { code: res.code, stdout: res.stdout, stderr: res.stderr };

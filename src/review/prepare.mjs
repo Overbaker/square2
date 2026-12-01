@@ -1,24 +1,23 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { reviewMapProblems } from '../cli/config.mjs';
-import { loadRepo } from '../cli/load.mjs';
-import { archiveTree } from '../git/archive.mjs';
-import { changedLines, changedLinesFromJSON, changedLinesToJSON, shownLines } from '../git/changed-lines.mjs';
-import { globMatch } from '../core/exceptions.mjs';
-import { blobSizes, commitPatch, commitPaths, commitsInRange, diffSections, isAncestor, nameStatus, rangeDiff, resolveCommit } from '../git/diff.mjs';
-import { git, runGit } from '../git/exec.mjs';
-import { parseTrailers } from '../git/trailers.mjs';
-import { VERSION } from '../cli/version.mjs';
-import { detectEscapes, redactTrailerValues, safeTrailers } from '../issues/escape.mjs';
+import { archiveTree } from '../base/git/archive.mjs';
+import { DIFF_FLAGS, blobSizes, commitPaths, commitsInRange, diffSections, emptyTree, nameStatus, resolveCommit } from '../base/git/diff.mjs';
+import { git, isAncestor, runGit } from '../base/git.mjs';
+import { matchAny, matchGlob } from '../base/glob.mjs';
+import { VERSION } from '../base/version.mjs';
+import { changedLines, changedLinesFromJSON, changedLinesToJSON, shownLines } from './changed-lines.mjs';
 import { DEFAULT_AUTHOR_TRAILERS, DEFAULT_FAMILIES, authorFamilies, selectReviewer } from './family.mjs';
 import { groupCommits } from './group.mjs';
 import { inputId } from './input-id.mjs';
-import { policyDigest } from './policy-digest.mjs';
-import { buildCallPrompt, buildPrompt, promptPrefix } from './prompt.mjs';
+import { promptDigest } from './prompt-digest.mjs';
+import { buildCallPrompt, buildCandidatePrompt, buildPrompt, promptPrefix } from './prompt.mjs';
 import { buildResolutionPrompts } from './resolution.mjs';
-import { buildCandidatePrompt } from './candidate.mjs';
+import { writeWhole } from './run.mjs';
+import { parseTrailers, redactTrailerValues, safeTrailers } from './trailers.mjs';
 import { DEFAULT_MAX_FINDINGS } from './validate.mjs';
 
 export const DEFAULT_MAX_INPUT_TOKENS = 200_000;
@@ -31,7 +30,7 @@ export const DEFAULT_MAX_CALLS_PER_RUN = 6;
  * @property {string} group the group it reviews
  * @property {string[]} commits the group's commits, in order
  * @property {string} suffix its prompt suffix
- * @property {Record<string, Record<string, import('../git/changed-lines.mjs').SideRanges>>} commit_lines per commit sha: exactly the added/removed lines it shows
+ * @property {Record<string, Record<string, import('./changed-lines.mjs').SideRanges>>} commit_lines per commit sha: exactly the added/removed lines it shows
  * @property {string[]} shown_files files whose diff it shows (both sides of a rename)
  * @property {import('./prompt.mjs').FileStat[]} listed files listed without (or with only part of) their diff
  * @property {boolean} trimmed
@@ -56,84 +55,45 @@ export const STATE_FALLBACK_HOURS = 24;
  * @property {number} max_findings
  * @property {number} max_input_tokens estimated input token budget (characters / 4)
  * @property {number} max_calls_per_run model calls per heavy range (one per group)
- * @property {string[]} review_exclude globs left out of the review (plus the defaults and `generated`)
+ * @property {string[]} review_exclude globs left out of the review besides the defaults: `exclude` of review.json (prepare adds `generated` of policy.json)
  * @property {'en' | 'zh' | 'auto'} language
  * @property {string[]} triage_patterns
- * @property {string[]} [author_trailers] trailers whose values name the writers (`review.author_trailers`, default Co-Authored-By)
- * @property {string[]} [change_id_trailers] trailers whose value is a change id (`review.change_id_trailers`, default none)
- * @property {boolean} [escapes_enabled] escape records (`escapes.enabled`, experimental, default false)
- * @property {string[]} [provenance_trailers] further trailers shown on escape records, for example a reviewer trailer (`review.provenance_trailers`, default none)
+ * @property {string[]} [author_trailers] trailers whose values name the writers (`trailers.author`, default Co-Authored-By)
+ * @property {string[]} [change_id_trailers] trailers whose value is a change id (`trailers.change_id`, default none)
+ * @property {string[]} [provenance_trailers] further trailers kept in the commit messages the review reads, for example a reviewer trailer (`trailers.provenance`, default none)
  */
 
+/** Where the review settings live. */
+export const REVIEW_FILE = '.square2/review.json';
+
 /**
- * Review settings from `.square2/config.yaml` (keys `reviewers` or
- * `reviewer: family/provider/model`, `risk_paths`, `max_findings`,
- * `max_input_tokens`, `review_exclude`, `generated`, `language`, `triage_patterns`,
- * and the `review` map with `author_trailers`, `change_id_trailers` and `provenance_trailers`).
- * @param {Record<string, unknown>} raw
+ * The review settings of `.square2/review.json` (null: the file is absent), with the defaults
+ * of the keys it leaves out. The schema of the model has checked the shape of every key; the one
+ * error left is a missing reviewer.
+ * @param {Record<string, any> | null | undefined} review
  * @returns {{ config: ReviewConfig, errors: string[] }}
  */
-export function reviewConfig(raw) {
+export function reviewConfig(review) {
+  const r = review ?? {};
   /** @type {string[]} */
   const errors = [];
-  /** @param {unknown} v */
-  const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim() !== '');
   /** @type {import('./family.mjs').Reviewer[]} */
-  let reviewers = [];
-  if (Array.isArray(raw.reviewers)) {
-    for (const [i, r] of raw.reviewers.entries()) {
-      if (r && typeof r === 'object' && typeof r.family === 'string' && typeof r.model === 'string') reviewers.push({ family: r.family, provider: typeof r.provider === 'string' ? r.provider : undefined, model: r.model });
-      else errors.push(`reviewers[${i}] needs family and model`);
-    }
-  } else if (typeof raw.reviewer === 'string') {
-    const parts = raw.reviewer.split('/');
-    if (parts.length === 3 && parts.every((p) => p !== '')) reviewers = [{ family: parts[0], provider: parts[1], model: parts[2] }];
-    else errors.push('reviewer must be family/provider/model');
-  }
-  if (reviewers.length === 0 && errors.length === 0) errors.push('no reviewer configured (reviewers or reviewer)');
-  /** @param {string} key @param {number} def */
-  const posInt = (key, def) => {
-    const v = raw[key];
-    if (v === undefined || v === null) return def;
-    if (typeof v === 'number' && Number.isInteger(v) && v > 0) return v;
-    errors.push(`${key} must be a positive integer`);
-    return def;
-  };
-  const language = raw.language === undefined || raw.language === null ? 'auto' : raw.language;
-  if (language !== 'en' && language !== 'zh' && language !== 'auto') errors.push('language must be en, zh or auto');
-  for (const key of ['risk_paths', 'triage_patterns', 'review_exclude', 'generated']) {
-    if (raw[key] !== undefined && raw[key] !== null && !strings(raw[key])) errors.push(`${key} must be a list of strings`);
-  }
-  /** @type {Record<string, unknown>} */
-  let review = {};
-  for (const p of reviewMapProblems(raw.review)) errors.push(`${p.detail} (Instead: ${p.instead})`);
-  if (raw.review && typeof raw.review === 'object' && !Array.isArray(raw.review)) review = /** @type {Record<string, unknown>} */ (raw.review);
-  const trailerKey = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
-  /** @param {string} key @param {readonly string[]} def @returns {string[]} */
-  const trailerList = (key, def) => {
-    const v = review[key];
-    if (v === undefined || v === null) return [...def];
-    if (Array.isArray(v) && v.every((x) => typeof x === 'string' && trailerKey.test(x.trim()))) return v.map((x) => x.trim());
-    errors.push(`review.${key} must be a list of trailer keys`);
-    return [...def];
-  };
-  const author_trailers = trailerList('author_trailers', DEFAULT_AUTHOR_TRAILERS);
-  const change_id_trailers = trailerList('change_id_trailers', []);
-  const provenance_trailers = trailerList('provenance_trailers', []);
+  const reviewers = (Array.isArray(r.reviewers) ? r.reviewers : []).map((/** @type {any} */ x) => ({ family: x.family, provider: x.provider, model: x.model }));
+  if (reviewers.length === 0) errors.push(`no reviewer configured (reviewers in ${REVIEW_FILE})`);
+  const trailers = r.trailers ?? {};
   return {
     config: {
       reviewers,
-      risk_paths: strings(raw.risk_paths) ? /** @type {string[]} */ (raw.risk_paths) : [],
-      max_findings: posInt('max_findings', DEFAULT_MAX_FINDINGS),
-      max_input_tokens: posInt('max_input_tokens', DEFAULT_MAX_INPUT_TOKENS),
-      max_calls_per_run: posInt('max_calls_per_run', DEFAULT_MAX_CALLS_PER_RUN),
-      review_exclude: [...(strings(raw.generated) ? /** @type {string[]} */ (raw.generated) : []), ...(strings(raw.review_exclude) ? /** @type {string[]} */ (raw.review_exclude) : [])],
-      language: /** @type {'en' | 'zh' | 'auto'} */ (language === 'en' || language === 'zh' ? language : 'auto'),
-      triage_patterns: strings(raw.triage_patterns) ? /** @type {string[]} */ (raw.triage_patterns) : [],
-      author_trailers,
-      change_id_trailers,
-      provenance_trailers,
-      escapes_enabled: raw.escapes !== null && typeof raw.escapes === 'object' && /** @type {any} */ (raw.escapes).enabled === true,
+      risk_paths: [...(r.risk_paths ?? [])],
+      max_findings: r.max_findings ?? DEFAULT_MAX_FINDINGS,
+      max_input_tokens: r.max_input_tokens ?? DEFAULT_MAX_INPUT_TOKENS,
+      max_calls_per_run: r.max_calls_per_run ?? DEFAULT_MAX_CALLS_PER_RUN,
+      review_exclude: [...(r.exclude ?? [])],
+      language: r.language ?? 'auto',
+      triage_patterns: [...(r.triage_patterns ?? [])],
+      author_trailers: [...(trailers.author ?? DEFAULT_AUTHOR_TRAILERS)],
+      change_id_trailers: [...(trailers.change_id ?? [])],
+      provenance_trailers: [...(trailers.provenance ?? [])],
     },
     errors,
   };
@@ -174,9 +134,9 @@ export function stripTrailers(message, keep, changeIds = []) {
 
 /**
  * The review policy from square²'s own prompt and schema files plus the
- * repository's review context and enforced rules.
- * @param {{ toolRoot: string, square2Dir: string, rules: { id: string, instead: string, enabled: boolean }[], triagePatterns: string[] }} input
- * @returns {import('./policy-digest.mjs').Policy}
+ * repository's review context and the guardrails in enforce that name a fix.
+ * @param {{ toolRoot: string, square2Dir: string, guardrails: { id: string, state: string, instead?: string }[], triagePatterns: string[] }} input
+ * @returns {import('./prompt-digest.mjs').Policy}
  */
 export function loadPolicy(input) {
   /** @param {string} p */
@@ -193,7 +153,7 @@ export function loadPolicy(input) {
     template: read(join(input.toolRoot, 'prompts', 'review.staged.md')),
     schema: read(join(input.toolRoot, 'schemas', 'review.v1.json')),
     reviewContext: optional(join(input.square2Dir, 'review-context.md')),
-    enforcedRules: input.rules.filter((r) => r.enabled).map((r) => ({ id: r.id, instead: r.instead })),
+    enforcedRules: input.guardrails.filter((g) => g.state === 'enforce' && typeof g.instead === 'string').map((g) => ({ id: g.id, instead: /** @type {string} */ (g.instead) })),
     triagePatterns: input.triagePatterns,
     version: VERSION,
     extraPrompts: {
@@ -203,7 +163,7 @@ export function loadPolicy(input) {
   };
 }
 
-/** A prepare input that cannot be used (bad range, config); the CLI maps it to exit 2. */
+/** A prepare input that cannot be used (bad range, settings); the CLI maps it to exit 2. */
 export class PrepareError extends Error {}
 
 /**
@@ -273,14 +233,14 @@ export function detectLanguage(texts) {
  *   state: { last_reviewed_sha?: string | null } | null,
  *   now: Date,
  *   config: ReviewConfig,
- *   policy: import('./policy-digest.mjs').Policy,
+ *   policy: import('./prompt-digest.mjs').Policy,
  *   outDir?: string,
  *   treeDir?: string,
  *   openIssues?: import('./resolution.mjs').OpenFinding[],
- *   candidateTargets?: import('./candidate.mjs').ConfirmedFinding[],
+ *   candidateTargets?: import('./prompt.mjs').ConfirmedFinding[],
  *   rules?: { id: string, engine: string, scope: string[] }[],
  * }} input
- * @returns {Promise<PreparedReview | { skip: true, reason: string, range: { from_sha: string | null, to_sha: string, branch_or_pr: string }, skip_kind?: 'budget', not_reviewed?: { group: string, reason: string }[], escapes?: import('../issues/escape.mjs').Escape[] }>}
+ * @returns {Promise<PreparedReview | { skip: true, reason: string, range: { from_sha: string | null, to_sha: string, branch_or_pr: string }, skip_kind?: 'budget', not_reviewed?: { group: string, reason: string }[] }>}
  */
 export async function prepareReview(input) {
   const dir = input.repoRoot;
@@ -310,7 +270,6 @@ export async function prepareReview(input) {
   // trailers beyond the allow-listed ones never reach the context or a prompt
   const shownTrailers = [...(input.config.author_trailers ?? DEFAULT_AUTHOR_TRAILERS), ...(input.config.change_id_trailers ?? []), ...(input.config.provenance_trailers ?? [])];
   const changeIdKeys = input.config.change_id_trailers ?? [];
-  const rawMessage = new Map(rawCommits.map((c) => [c.sha, c.message]));
   const commits = rawCommits.map((c) => ({ ...c, message: stripTrailers(c.message, shownTrailers, changeIdKeys) }));
 
   const firstParent = await commitsInRange(dir, from, to, { firstParent: true });
@@ -327,14 +286,12 @@ export async function prepareReview(input) {
 
   const excludes = [...DEFAULT_REVIEW_EXCLUDES, ...input.config.review_exclude];
   const status = await nameStatus(dir, from, to);
-  const excludedPaths = [...status.keys()].filter((p) => excludes.some((g) => globMatch(g, p))).sort();
+  const excludedPaths = [...status.keys()].filter((p) => matchAny(p, excludes)).sort();
   const sizes = await blobSizes(dir, to, excludedPaths.filter((p) => status.get(p)?.status !== 'D'));
   const excluded = excludedPaths.map((p) => ({ path: p, bytes: sizes.get(p) ?? 0 }));
   const family = authorFamilies(commits, DEFAULT_FAMILIES, input.config.author_trailers ?? DEFAULT_AUTHOR_TRAILERS);
-  const escapesOn = input.config.escapes_enabled === true;
-  const escapes = !escapesOn || input.pr ? [] : detectEscapes({ commits: withPaths.map((c) => ({ ...c, message: rawMessage.get(c.sha) ?? c.message })), excludes, trailers: shownTrailers, changeIdTrailers: changeIdKeys });
   const { reviewer, sameFamily } = selectReviewer(input.config.reviewers, family);
-  const policy_digest = policyDigest(input.policy);
+  const policy_digest = promptDigest(input.policy);
   const input_id = inputId({ ...range, policy_digest, reviewer_family: reviewer.family, model: reviewer.model });
   const language = input.config.language === 'auto' ? detectLanguage(commits.map((c) => c.message)) : input.config.language;
   const treeDir = '.';
@@ -342,11 +299,13 @@ export async function prepareReview(input) {
   const renamedTo = new Map([...status].filter(([, v]) => v.old !== null).map(([p, v]) => [/** @type {string} */ (v.old), p]));
   const openIssues = (input.openIssues ?? [])
     .map((o) => (renamedTo.has(o.path) ? { ...o, path: /** @type {string} */ (renamedTo.get(o.path)), renamed_from: o.path } : o))
-    .filter((o) => status.has(o.path) && !excludes.some((g) => globMatch(g, o.path)))
+    .filter((o) => status.has(o.path) && !matchAny(o.path, excludes))
     .sort((a, b) => a.number - b.number);
 
   const shaOf = new Map(commits.map((c) => [c.sha, c]));
-  const fullDiff = await rangeDiff(dir, from, to, { unified: 3, exclude: excludes });
+  const rangeBase = from ?? (await emptyTree(dir));
+  const rangeKept = keptPaths([...status].map(([path, v]) => ({ path, old: v.old })), excludes);
+  const fullDiff = await diffOfPaths(dir, rangeArgs(3), [rangeBase, to], rangeKept);
   const promptFor = (/** @type {string} */ diff, /** @type {'range' | 'groups'} */ mode, /** @type {{ group: string, reason: string }[]} */ omitted, /** @type {Set<string>} */ shown) =>
     buildPrompt({ policy: input.policy, range, treeDir, groups: groups.map((g) => ({ ...g, shown: shown.has(g.id) })), commits, diff, diffMode: mode, notReviewed: omitted, openIssues });
   const allIds = new Set(groups.map((g) => g.id));
@@ -355,8 +314,8 @@ export async function prepareReview(input) {
   let notReviewed = [];
   let shownIds = allIds;
   let prompt = promptFor(fullDiff, 'range', [], allIds);
-  /** @type {(string | Record<string, import('../git/changed-lines.mjs').SideRanges>)[]} */
-  let zeroDiffs = [await rangeDiff(dir, from, to, { unified: 0, exclude: excludes })];
+  /** @type {(string | Record<string, import('./changed-lines.mjs').SideRanges>)[]} */
+  let zeroDiffs = [await diffOfPaths(dir, rangeArgs(0), [rangeBase, to], rangeKept)];
   /** @type {CallPlan[]} */
   const calls = [];
   /** @type {Map<string, import('./prompt.mjs').FileStat[]>} */
@@ -366,7 +325,7 @@ export async function prepareReview(input) {
     const planned = await planCalls({ dir, groups, shaOf, excludes, config: input.config, stats: planStats, render: (focus, diff, listed, omitted) =>
       buildCallPrompt({ policy: input.policy, range, treeDir, groups, commits, stats: planStats, focus, diff, listed, notReviewed: omitted, openIssues }).suffix, prefixTokens: estimateTokens(promptPrefix(input.policy)) });
     if (planned.calls.length === 0) {
-      return { skip: true, reason: 'no group fits the input budget, even with a trimmed diff (raise max_input_tokens or narrow the range)', range, skip_kind: 'budget', not_reviewed: planned.notReviewed, ...(escapesOn ? { escapes } : {}) };
+      return { skip: true, reason: 'no group fits the input budget, even with a trimmed diff (raise max_input_tokens or narrow the range)', range, skip_kind: 'budget', not_reviewed: planned.notReviewed };
     }
     calls.push(...planned.calls);
     notReviewed = planned.notReviewed;
@@ -374,7 +333,7 @@ export async function prepareReview(input) {
     zeroDiffs = [];
     for (const c of calls) for (const lines of Object.values(c.commit_lines)) zeroDiffs.push(lines);
   }
-  /** @type {import('../git/changed-lines.mjs').ChangedLines} */
+  /** @type {import('./changed-lines.mjs').ChangedLines} */
   const lines = new Map();
   for (const z of zeroDiffs) {
     for (const [p, r] of typeof z === 'string' ? changedLines(z) : changedLinesFromJSON(z)) {
@@ -414,7 +373,6 @@ export async function prepareReview(input) {
     estimated_tokens: tokens,
     changed_lines: changedLinesToJSON(lines),
     open_issues: openIssues,
-    ...(escapesOn ? { escapes } : {}),
     caps: { max_findings: input.config.max_findings, max_input_tokens: input.config.max_input_tokens, max_calls_per_run: input.config.max_calls_per_run },
     calls: calls.map((c) => ({ id: c.id, group: c.group, commits: c.commits, trimmed: c.trimmed, partial: c.partial, tokens: c.tokens, shown_files: c.shown_files, listed: c.listed, changed_lines: c.commit_lines, prompt_suffix_file: null })),
     tree_dir: treeDir,
@@ -428,33 +386,208 @@ export async function prepareReview(input) {
   if (input.outDir) {
     const outDir = input.outDir;
     mkdirSync(outDir, { recursive: true });
-    const archive = await archiveTree(dir, to, join(outDir, 'tree.tar'));
+    const archive = await archiveWhole(dir, await treeWithout(dir, to, excludes), join(outDir, 'tree.tar'));
     context.archive = { sha256: archive.sha256, bytes: archive.bytes };
     context.archive_file = 'tree.tar';
-    writeFileSync(join(outDir, 'prompt.prefix.md'), prompt.prefix);
+    writeWhole(join(outDir, 'prompt.prefix.md'), prompt.prefix);
     context.prompt_prefix_file = 'prompt.prefix.md';
     if (diffMode === 'calls') {
       context.calls = context.calls.map((/** @type {any} */ c, /** @type {number} */ i) => {
         const file = `prompt.${c.id}.suffix.md`;
-        writeFileSync(join(outDir, file), calls[i].suffix);
+        writeWhole(join(outDir, file), calls[i].suffix);
         return { ...c, prompt_suffix_file: file };
       });
     } else {
-      writeFileSync(join(outDir, 'prompt.suffix.md'), prompt.suffix);
+      writeWhole(join(outDir, 'prompt.suffix.md'), prompt.suffix);
       context.prompt_suffix_file = 'prompt.suffix.md';
     }
     context.resolution_prompts = resolutionPrompts.map((rp) => {
       const file = `resolution-${rp.issue.number}.md`;
-      writeFileSync(join(outDir, file), rp.prompt);
+      writeWhole(join(outDir, file), rp.prompt);
       return { issue: rp.issue, file };
     });
     context.candidate_prompts = candidatePrompts.map((cp) => {
       const file = `candidate-${cp.issue.number}.md`;
-      writeFileSync(join(outDir, file), cp.prompt);
+      writeWhole(join(outDir, file), cp.prompt);
       return { issue: cp.issue, file };
     });
   }
   return { skip: false, context, prompt, calls };
+}
+
+/** Config that a repository or user could set to change diff output. */
+const DIFF_CONFIG = Object.freeze(['-c', 'core.quotePath=false', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'diff.external=', '-c', 'color.diff=false']);
+
+/** The most bytes of literal paths that one call of git gets. */
+export const PATHS_PER_CALL_BYTES = 65_536;
+
+/**
+ * @typedef {{ path: string, old: string | null }} Change a changed path; `old`: the old path of a rename or copy
+ */
+
+/**
+ * @param {string} out the output of `--name-status -z`
+ * @returns {Change[]}
+ */
+function parseNameStatus(out) {
+  const parts = out.split('\0');
+  /** @type {Change[]} */
+  const changes = [];
+  for (let i = 0; i < parts.length; i++) {
+    const status = /** @type {string} */ (parts[i]);
+    if (status === '') continue;
+    if (/^[RC]/.test(status)) {
+      changes.push({ old: /** @type {string} */ (parts[i + 1]), path: /** @type {string} */ (parts[i + 2]) });
+      i += 2;
+    } else {
+      changes.push({ path: /** @type {string} */ (parts[i + 1]), old: null });
+      i += 1;
+    }
+  }
+  return changes;
+}
+
+/**
+ * The paths whose diff the review may read, chosen with the matcher of the tool: for each change
+ * the paths that no exclude matches, both sides of a rename or copy together. A rename or copy
+ * with one excluded side keeps only its other side, which git then shows as an added or a
+ * deleted file.
+ * @param {Change[]} changes
+ * @param {readonly string[]} excludes
+ * @returns {string[][]}
+ */
+export function keptPaths(changes, excludes) {
+  /** @type {string[][]} */
+  const kept = [];
+  for (const c of changes) {
+    const sides = [c.path, ...(c.old !== null ? [c.old] : [])].filter((p) => !matchAny(p, excludes));
+    if (sides.length > 0) kept.push(sides);
+  }
+  return kept;
+}
+
+/**
+ * @param {number} unified
+ * @returns {string[]} the arguments of the range diff
+ */
+function rangeArgs(unified) {
+  return ['diff', ...DIFF_FLAGS, `--unified=${unified}`, ...(unified === 0 ? ['--inter-hunk-context=0'] : []), '--find-renames'];
+}
+
+/**
+ * @param {import('../base/git/diff.mjs').Commit} commit
+ * @returns {string[]} the arguments of `git show` for the patch of one commit (a merge: `--remerge-diff`)
+ */
+function showArgs(commit) {
+  return ['show', '--format=', ...(commit.parents.length > 1 ? ['--remerge-diff'] : [])];
+}
+
+/**
+ * The diff of the given paths only, as literal pathspecs after `--`, in calls of at most
+ * PATHS_PER_CALL_BYTES (the paths of one change stay in one call). No path: no diff is asked for.
+ * @param {string} dir
+ * @param {string[]} args the command and its options
+ * @param {string[]} revs
+ * @param {string[][]} kept
+ * @returns {Promise<string>}
+ */
+async function diffOfPaths(dir, args, revs, kept) {
+  /** @type {string[][]} */
+  const batches = [];
+  let size = Infinity;
+  for (const group of kept) {
+    const bytes = group.reduce((n, p) => n + Buffer.byteLength(p) + 11, 0);
+    if (size + bytes > PATHS_PER_CALL_BYTES) {
+      batches.push([]);
+      size = 0;
+    }
+    /** @type {string[]} */ (batches.at(-1)).push(...group);
+    size += bytes;
+  }
+  let out = '';
+  for (const batch of batches) out += await git(dir, [...DIFF_CONFIG, ...args, ...revs, '--', ...batch.map((p) => `:(literal)${p}`)]);
+  return out;
+}
+
+/**
+ * The patch of one commit (a merge: its `--remerge-diff`) without every file that the excludes
+ * match: the changed paths are read first, and only the kept ones are diffed.
+ * @param {string} dir
+ * @param {import('../base/git/diff.mjs').Commit} commit
+ * @param {readonly string[]} excludes
+ * @returns {Promise<string>}
+ */
+export async function commitPatchOf(dir, commit, excludes) {
+  const names = await git(dir, [...DIFF_CONFIG, ...showArgs(commit), '--name-status', '-z', '--find-renames', commit.sha, '--']);
+  const kept = keptPaths(parseNameStatus(names), excludes);
+  return diffOfPaths(dir, [...showArgs(commit), ...DIFF_FLAGS, '--unified=3', '--find-renames'], [commit.sha], kept);
+}
+
+/**
+ * The tree of a commit without every file that the excludes match (the matcher of the tool):
+ * only the trees on the way to an excluded file are written again (`git mktree`); a tree left
+ * empty goes. The commit itself when nothing is excluded.
+ * @param {string} dir
+ * @param {string} commit
+ * @param {readonly string[]} excludes
+ * @returns {Promise<string>} a tree-ish
+ */
+export async function treeWithout(dir, commit, excludes) {
+  const listing = (await git(dir, ['ls-tree', '-r', '-z', '--full-tree', commit])).split('\0').filter((e) => e !== '');
+  /** @type {Set<string>} */
+  const removed = new Set();
+  /** @type {Set<string>} */
+  const touched = new Set();
+  for (const entry of listing) {
+    const path = entry.slice(entry.indexOf('\t') + 1);
+    if (!matchAny(path, excludes)) continue;
+    removed.add(path);
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) touched.add(parts.slice(0, i).join('/'));
+  }
+  if (removed.size === 0) return commit;
+  /**
+   * @param {string} prefix
+   * @param {string} tree
+   * @returns {Promise<string | null>}
+   */
+  const rebuild = async (prefix, tree) => {
+    /** @type {string[]} */
+    const kept = [];
+    for (const entry of (await git(dir, ['ls-tree', '-z', tree])).split('\0').filter((e) => e !== '')) {
+      const tab = entry.indexOf('\t');
+      const [mode, type, sha] = entry.slice(0, tab).split(' ');
+      const name = entry.slice(tab + 1);
+      const full = prefix === '' ? name : `${prefix}/${name}`;
+      if (removed.has(full)) continue;
+      if (type === 'tree' && touched.has(full)) {
+        const sub = await rebuild(full, /** @type {string} */ (sha));
+        if (sub !== null) kept.push(`${mode} tree ${sub}\t${name}`);
+      } else kept.push(entry);
+    }
+    if (kept.length === 0 && prefix !== '') return null;
+    return (await git(dir, ['mktree', '-z'], { input: kept.map((k) => `${k}\0`).join('') })).trim();
+  };
+  return /** @type {string} */ (await rebuild('', `${commit}^{tree}`));
+}
+
+/**
+ * The tar archive of a tree-ish, written to a new file beside `outPath` and then renamed to it, so a
+ * link at `outPath` is replaced and never followed.
+ * @param {string} dir
+ * @param {string} treeish
+ * @param {string} outPath
+ * @returns {Promise<{ bytes: number, sha256: string }>}
+ */
+async function archiveWhole(dir, treeish, outPath) {
+  const temp = join(dirname(outPath), `.${basename(outPath)}.${randomUUID()}.tmp`);
+  try {
+    const a = await archiveTree(dir, treeish, temp);
+    renameSync(temp, outPath);
+    return { bytes: a.bytes, sha256: a.sha256 };
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
 
 /**
@@ -469,7 +602,7 @@ export function estimateTokens(text) {
 /**
  * @typedef {object} GroupPatch
  * @property {import('./group.mjs').Group} group
- * @property {{ sha: string, subject: string, sections: import('../git/diff.mjs').DiffSection[] }[]} commits the members' own patches, in order
+ * @property {{ sha: string, subject: string, sections: import('../base/git/diff.mjs').DiffSection[] }[]} commits the members' own patches, in order
  * @property {{ paths: string[], size: number, risk: boolean }[]} units files tied together by renames (shown or listed as one)
  * @property {number} lines added plus removed lines
  */
@@ -480,7 +613,7 @@ export function estimateTokens(text) {
  * two sides of a rename are never separated.
  * @param {string} dir
  * @param {import('./group.mjs').Group} g
- * @param {Map<string, import('../git/diff.mjs').Commit>} shaOf
+ * @param {Map<string, import('../base/git/diff.mjs').Commit>} shaOf
  * @param {string[]} excludes
  * @param {string[]} riskPaths
  * @returns {Promise<GroupPatch>}
@@ -503,7 +636,7 @@ export async function groupPatches(dir, g, shaOf, excludes, riskPaths) {
   for (const sha of g.commits) {
     const c = shaOf.get(sha);
     if (!c) continue;
-    const sections = diffSections(await commitPatch(dir, c, { unified: 3, exclude: excludes }));
+    const sections = diffSections(await commitPatchOf(dir, c, excludes));
     for (const s of sections) {
       touch(s.path);
       if (s.old !== null) {
@@ -521,7 +654,7 @@ export async function groupPatches(dir, g, shaOf, excludes, riskPaths) {
     const root = find(p);
     const u = units.get(root) ?? { paths: [], size: 0, risk: false };
     u.paths.push(p);
-    u.risk ||= riskPaths.some((r) => globMatch(r, p));
+    u.risk ||= riskPaths.some((r) => matchGlob(p, r));
     units.set(root, u);
   }
   const unitOf = (/** @type {string} */ p) => /** @type {{ size: number }} */ (units.get(find(p)));
@@ -557,13 +690,13 @@ function patchStats(gp) {
  * `### commit <sha> <subject>` heading and its shown sections; plus the
  * per-commit anchoring of exactly those lines.
  * @param {GroupPatch} gp
- * @param {(s: import('../git/diff.mjs').DiffSection) => string | null} pick the text to show of a section, or null
- * @returns {{ diff: string, lines: Record<string, Record<string, import('../git/changed-lines.mjs').SideRanges>> }}
+ * @param {(s: import('../base/git/diff.mjs').DiffSection) => string | null} pick the text to show of a section, or null
+ * @returns {{ diff: string, lines: Record<string, Record<string, import('./changed-lines.mjs').SideRanges>> }}
  */
 function renderPatches(gp, pick) {
   /** @type {string[]} */
   const parts = [];
-  /** @type {Record<string, Record<string, import('../git/changed-lines.mjs').SideRanges>>} */
+  /** @type {Record<string, Record<string, import('./changed-lines.mjs').SideRanges>>} */
   const lines = {};
   for (const c of gp.commits) {
     const shown = c.sections.map(pick).filter((t) => t !== null);
@@ -609,7 +742,7 @@ function hunksOf(text) {
  * @param {{
  *   dir: string,
  *   groups: import('./group.mjs').Group[],
- *   shaOf: Map<string, import('../git/diff.mjs').Commit>,
+ *   shaOf: Map<string, import('../base/git/diff.mjs').Commit>,
  *   excludes: string[],
  *   config: ReviewConfig,
  *   stats: Map<string, import('./prompt.mjs').FileStat[]>,
@@ -680,18 +813,18 @@ export async function planCalls(o) {
           const unit = new Set(order[0].paths);
           listed = all.map((f) => (unit.has(f.path) ? { ...f, partial: true } : f));
           const secs = gp.commits.flatMap((c) => c.sections.filter((s) => unit.has(s.path)));
-          /** @type {Map<import('../git/diff.mjs').DiffSection, number>} hunks shown per section */
+          /** @type {Map<import('../base/git/diff.mjs').DiffSection, number>} hunks shown per section */
           const take = new Map();
-          const pick = (/** @type {import('../git/diff.mjs').DiffSection} */ s) => {
+          const pick = (/** @type {import('../base/git/diff.mjs').DiffSection} */ s) => {
             const n = take.get(s);
             if (n === undefined) return null;
             const h = hunksOf(s.text);
             return h.header + h.hunks.slice(0, n).join('');
           };
-          /** @type {[import('../git/diff.mjs').DiffSection, number][]} */
+          /** @type {[import('../base/git/diff.mjs').DiffSection, number][]} */
           const steps = secs.flatMap((s) => {
             const n = hunksOf(s.text).hunks.length;
-            return n === 0 ? [[s, 0]] : Array.from({ length: n }, (_, k) => /** @type {[import('../git/diff.mjs').DiffSection, number]} */ ([s, k + 1]));
+            return n === 0 ? [[s, 0]] : Array.from({ length: n }, (_, k) => /** @type {[import('../base/git/diff.mjs').DiffSection, number]} */ ([s, k + 1]));
           });
           for (const [i, [s, k]] of steps.entries()) {
             const prev = take.get(s);
@@ -738,24 +871,30 @@ export function splitDiffByFile(diff) {
 }
 
 /**
- * CLI entry point (`square2 review prepare`): load the review config, the
- * catalogue and the policy, then prepare into `outDir` (the context
- * directory: tree archive, prompt prefix/suffix, resolution prompts; the CLI
- * writes context.json next to them). An empty range has
- * `from_sha === to_sha` (or `skip: true`) and needs no model call. Without
- * `outDir`, artifacts go to `$RUNNER_TEMP/square2-review` or the OS temp
- * directory — never into the repository.
+ * The settings of one review: parts of the model that the command line loaded.
+ * @typedef {object} PrepareSettings
+ * @property {Record<string, any> | null} review the content of `.square2/review.json`, or null
+ * @property {Record<string, any>} policy the content of `.square2/policy.json` (`branch`, `generated`)
+ * @property {{ id: string, kind: string, state: string, instead?: string, scope?: string[], check?: Record<string, any> }[]} guardrails
+ */
+
+/**
+ * Command line entry point (`square2 review prepare`): the settings come as an argument; then
+ * prepare into `outDir` (the context directory: tree archive, prompt prefix/suffix, resolution
+ * prompts; the command line writes context.json next to them). The globs the review skips are the
+ * defaults, `generated` of policy.json and `exclude` of review.json. An empty range has
+ * `from_sha === to_sha` (or `skip: true`) and needs no model call. Without `outDir`, artifacts go
+ * to `$RUNNER_TEMP/square2-review` or the OS temp directory — never into the repository.
  * @param {{
  *   repoRoot: string,
- *   dir: string,
- *   config: import('../cli/config.mjs').Config,
+ *   settings: PrepareSettings,
  *   branch?: string,
  *   lastReviewedSha?: string | null,
  *   env?: Record<string, string | undefined>,
  *   now?: Date,
  *   outDir?: string,
  *   openIssues?: import('./resolution.mjs').OpenFinding[],
- *   candidateTargets?: import('./candidate.mjs').ConfirmedFinding[],
+ *   candidateTargets?: import('./prompt.mjs').ConfirmedFinding[],
  *   pr?: { number: number, base: string, head: string },
  *   from?: string | null,
  *   to?: string,
@@ -763,14 +902,14 @@ export function splitDiffByFile(diff) {
  * @returns {Promise<Record<string, any>>}
  */
 export async function prepare(opts) {
-  const { config, errors } = reviewConfig(opts.config.raw);
+  const { config, errors } = reviewConfig(opts.settings.review);
   if (errors.length > 0) throw new PrepareError(`review config: ${errors.join('; ')}`);
-  config.review_exclude = [...config.review_exclude, ...opts.config.generated];
-  const repo = loadRepo(opts.repoRoot, { dir: opts.dir, provenance: false });
-  if (!repo.catalogue.ok) throw new PrepareError(`catalogue: ${repo.catalogue.diagnostics.join('; ')}`);
+  const generated = Array.isArray(opts.settings.policy.generated) ? opts.settings.policy.generated : [];
+  config.review_exclude = [...generated, ...config.review_exclude];
+  const guardrails = opts.settings.guardrails;
   const toolRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const policy = loadPolicy({ toolRoot, square2Dir: opts.dir, rules: repo.catalogue.rules, triagePatterns: config.triage_patterns });
-  const branch = opts.branch ?? (typeof opts.config.raw.branch === 'string' ? opts.config.raw.branch : 'HEAD');
+  const policy = loadPolicy({ toolRoot, square2Dir: join(opts.repoRoot, '.square2'), guardrails, triagePatterns: config.triage_patterns });
+  const branch = opts.branch ?? (typeof opts.settings.policy.branch === 'string' ? opts.settings.policy.branch : 'HEAD');
   const env = opts.env ?? process.env;
   const outDir = opts.outDir ?? join(env.RUNNER_TEMP ?? tmpdir(), 'square2-review');
   const res = await prepareReview({
@@ -785,8 +924,8 @@ export async function prepare(opts) {
     outDir,
     openIssues: opts.openIssues,
     candidateTargets: opts.candidateTargets,
-    rules: repo.catalogue.rules.map((r) => ({ id: r.id, engine: r.engine, scope: r.scope })),
+    rules: guardrails.map((g) => ({ id: g.id, engine: g.kind === 'engine' && typeof g.check?.engine === 'string' ? g.check.engine : g.kind, scope: g.scope ?? [] })),
   });
-  if (res.skip) return { schema_version: 2, skip: true, reason: res.reason, range: res.range, branch, skip_kind: 'skip_kind' in res ? res.skip_kind : 'empty', not_reviewed: 'not_reviewed' in res ? res.not_reviewed : [], ...('escapes' in res && res.escapes ? { escapes: res.escapes } : {}) };
+  if (res.skip) return { schema_version: 2, skip: true, reason: res.reason, range: res.range, branch, skip_kind: 'skip_kind' in res ? res.skip_kind : 'empty', not_reviewed: 'not_reviewed' in res ? res.not_reviewed : [] };
   return { ...res.context, branch };
 }

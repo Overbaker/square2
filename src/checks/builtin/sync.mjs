@@ -6,6 +6,7 @@ import { compareStrings } from '../../base/canonical-json.mjs';
 import { formatFinding, ToolError } from '../../base/diagnostics.mjs';
 import { GitError, isRegularFile, listIndex } from '../../base/git.mjs';
 import { matchAny } from '../../base/glob.mjs';
+import { isOsError } from '../../base/process.mjs';
 import { trackedProblem } from '../../model/proof.mjs';
 import { readLeadingLines, SCAN_LIMIT } from './generated.mjs';
 
@@ -284,14 +285,6 @@ async function syncState(root, model, files) {
     return { findings, fresh: null };
   }
   return { findings, fresh: result.changed ? { abs, bytes: result.bytes } : null };
-}
-
-/**
- * @param {unknown} err
- * @returns {err is NodeJS.ErrnoException & { code: string, errno: number }} whether it is an error of the operating system
- */
-function isOsError(err) {
-  return err instanceof Error && typeof (/** @type {any} */ (err).errno) === 'number' && typeof (/** @type {any} */ (err).code) === 'string';
 }
 
 /**

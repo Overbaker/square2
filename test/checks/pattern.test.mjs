@@ -114,3 +114,13 @@ test('pattern: every finding belongs to a given guardrail and names a listed fil
     },
   ), { numRuns: 20 });
 });
+
+test('pattern: with flags i and a require_absent anchored at the start of a line, CREATE OR REPLACE FUNCTION is reported with its line and subject, and a file with the header line is not', async () => {
+  const root = writeTree(engineTemp(), {
+    'db/001.sql': 'select 1;\ncreate or replace function f() returns int;\n',
+    'db/002.sql': '-- supersedes: 001.sql\ncreate or replace function f() returns int;\n',
+  });
+  const g = { ...pat('S2-MIG-HEADER', 'CREATE OR REPLACE FUNCTION', { flags: 'i', require_absent: '^-- supersedes:' }), scope: ['db/**'] };
+  const res = await check.check(engineContext({ root, guardrails: [g], run: noProgram }));
+  assert.deepEqual(res.findings.map((f) => [f.path, f.line, f.subject]), [['db/001.sql', 2, 'create or replace function']]);
+});

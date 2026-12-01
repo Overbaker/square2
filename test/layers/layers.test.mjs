@@ -18,6 +18,7 @@ const ALLOWED = {
   judge: ['model', 'base'],
   model: ['base'],
   base: [],
+  'api.mjs': ['model', 'base'],
 };
 
 const CHECKED_LAYERS = ['base', 'model', 'judge', 'checks', 'kernel', 'learn'];
@@ -180,7 +181,7 @@ function layerProblems(files) {
     const { specifiers, computed, loaders, defined } = analyze(path, text);
     if (computed) problems.push(`${path} has a computed import`);
     for (const s of specifiers) {
-      if (s === 'node:child_process' && CHECKED_LAYERS.includes(layer) && path !== RUNNER_FILE) {
+      if (s === 'node:child_process' && path !== RUNNER_FILE) {
         problems.push(`${path} imports node:child_process: only ${RUNNER_FILE} starts programs`);
       }
       if (s.startsWith('node:')) continue;
@@ -365,4 +366,63 @@ test('only src/base/process.mjs imports node:child_process under the checked lay
   const importers = CHECKED_LAYERS.flatMap((layer) => mjsFiles(`src/${layer}`))
     .filter((path) => scan(readFileSync(join(REPO, path), 'utf8')).specifiers.includes('node:child_process'));
   assert.deepEqual(importers, [RUNNER_FILE]);
+});
+
+test('layerProblems on samples of the cli, review, issues and api rows', () => {
+  /** @param {string} path @param {string} text */
+  const one = (path, text) => layerProblems([{ path, text }]);
+
+  for (const layer of ['review', 'issues', 'learn', 'kernel', 'checks', 'judge', 'model', 'base']) {
+    assert.deepEqual(one('src/cli/x.mjs', `import { a } from '../${layer}/x.mjs';\n`), []);
+  }
+  for (const layer of ['issues', 'learn', 'kernel', 'checks', 'model', 'base']) {
+    assert.deepEqual(one('src/review/x.mjs', `import { a } from '../${layer}/x.mjs';\n`), []);
+  }
+  for (const layer of ['review', 'learn', 'kernel', 'checks', 'model', 'base']) {
+    assert.deepEqual(one('src/issues/x.mjs', `import { a } from '../${layer}/x.mjs';\n`), []);
+  }
+  for (const from of ['review', 'issues']) {
+    for (const layer of ['cli', 'judge']) {
+      assert.deepEqual(one(`src/${from}/x.mjs`, `import { a } from '../${layer}/x.mjs';\n`), [
+        `src/${from}/x.mjs imports src/${layer}/x.mjs: layer ${from} may not import layer ${layer}`,
+      ]);
+    }
+  }
+  assert.deepEqual(one('src/api.mjs', "import { loadModel } from './model/load.mjs';\nimport { matchGlob } from './base/glob.mjs';\n"), []);
+  for (const layer of ['cli', 'review', 'issues', 'learn', 'kernel', 'checks', 'judge']) {
+    assert.deepEqual(one('src/api.mjs', `import { a } from './${layer}/x.mjs';\n`), [
+      `src/api.mjs imports src/${layer}/x.mjs: layer api.mjs may not import layer ${layer}`,
+    ]);
+  }
+  for (const layer of ['learn', 'kernel', 'checks', 'judge', 'model', 'base']) {
+    assert.deepEqual(one(`src/${layer}/x.mjs`, "import { a } from '../api.mjs';\n"), [
+      `src/${layer}/x.mjs imports src/api.mjs: layer ${layer} may not import layer api.mjs`,
+    ]);
+  }
+});
+
+test('every file under src follows the table', () => {
+  const files = mjsFiles('src').map((path) => ({ path, text: readFileSync(join(REPO, path), 'utf8') }));
+  assert.ok(files.some((f) => f.path === 'src/api.mjs'), 'src/api.mjs is checked');
+  for (const layer of Object.keys(ALLOWED).filter((l) => !l.endsWith('.mjs'))) {
+    assert.ok(files.some((f) => layerOf(f.path) === layer), `the layer ${layer} is checked`);
+  }
+  assert.deepEqual(files.map((f) => layerOf(f.path)).filter((layer) => !(layer in ALLOWED)), [], 'every file of src is in a row of the table');
+  assert.deepEqual(layerProblems(files), []);
+});
+
+test('only src/base/process.mjs imports node:child_process under src', () => {
+  const importers = mjsFiles('src')
+    .filter((path) => scan(readFileSync(join(REPO, path), 'utf8')).specifiers.includes('node:child_process'));
+  assert.deepEqual(importers, [RUNNER_FILE]);
+});
+
+test('layerProblems refuses node:child_process in every layer but the one runner', () => {
+  /** @param {string} path @param {string} text */
+  const one = (path, text) => layerProblems([{ path, text }]);
+  for (const path of ['src/cli/x.mjs', 'src/review/x.mjs', 'src/issues/x.mjs', 'src/api.mjs']) {
+    assert.deepEqual(one(path, "import { execFile } from 'node:child_process';\n"), [
+      `${path} imports node:child_process: only src/base/process.mjs starts programs`,
+    ]);
+  }
 });

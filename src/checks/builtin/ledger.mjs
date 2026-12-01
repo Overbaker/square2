@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { compareStrings } from '../../base/canonical-json.mjs';
 import { ToolError } from '../../base/diagnostics.mjs';
 import { GitError, isAncestor, isRegularFile, listIndex } from '../../base/git.mjs';
+import { isOsError } from '../../base/process.mjs';
 import { validate } from '../../base/schema.mjs';
 import { parseJson } from '../../model/evidence.mjs';
 import { proofContext, replayProblem, requireFullHistory } from '../../model/proof.mjs';
@@ -70,14 +71,6 @@ export function replayPath(guardrail) {
  */
 function finding(line, subject, message, instead) {
   return { guardrail: LEDGER_ID, path: LEDGER_PATH, line, subject, message, instead };
-}
-
-/**
- * @param {unknown} err
- * @returns {err is NodeJS.ErrnoException & { code: string, errno: number }} whether it is an error of the operating system
- */
-function isOsError(err) {
-  return err instanceof Error && typeof (/** @type {any} */ (err).errno) === 'number' && typeof (/** @type {any} */ (err).code) === 'string';
 }
 
 /**

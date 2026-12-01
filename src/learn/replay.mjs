@@ -5,8 +5,9 @@ import { ClockError, isIsoDate, today as clockToday } from '../base/clock.mjs';
 import { ToolError, formatDiagnostic, formatFinding } from '../base/diagnostics.mjs';
 import { GitError, isShallow, parentsOf, runGit, snapshotDiff, statusSnapshot, topLevel } from '../base/git.mjs';
 import {
-  MAX_SINCE_DAYS, WORKTREE_LABEL, checkoutDetached, replacePath, commitsSince, isOsError, mirrorNodeModules, resolveCommit, stageForce, withTemporaryWorktree,
+  MAX_SINCE_DAYS, WORKTREE_LABEL, checkoutDetached, replacePath, commitsSince, mirrorNodeModules, resolveCommit, stageForce, withTemporaryWorktree,
 } from '../base/git/worktree.mjs';
+import { isOsError } from '../base/process.mjs';
 import { globProblem } from '../base/glob.mjs';
 import { validate } from '../base/schema.mjs';
 import { looksSecret } from '../base/secrets.mjs';

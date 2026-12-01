@@ -1,0 +1,32 @@
+{
+  "schema_version": 2,
+  "language": "en",
+  "notify": [
+    "your-login"
+  ],
+  "max_new_issues_per_run": 10,
+  "reviewers": [
+    {
+      "family": "openai",
+      "provider": "azure",
+      "model": "your-deployment"
+    }
+  ],
+  "risk_paths": [
+    "db/**"
+  ],
+  "exclude": [
+    "vendor/**"
+  ],
+  "max_findings": 10,
+  "max_input_tokens": 200000,
+  "max_calls_per_run": 6,
+  "skip_note": false,
+  "budget": {
+    "monthly_minutes": 600,
+    "workflows": [
+      "square2-gate.yml",
+      "square2-review.yml"
+    ]
+  }
+}

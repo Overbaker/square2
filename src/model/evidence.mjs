@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { compareStrings } from '../base/canonical-json.mjs';
 import { daysBetween, isIsoDate } from '../base/clock.mjs';
+import { valueText } from '../base/diagnostics.mjs';
 import { PathError, findingPath, fingerprint, hasControlChar, normalizeSubject, toPosixPath } from '../base/fingerprint.mjs';
 import { globHasLiteral, globProblem } from '../base/glob.mjs';
 import { validate } from '../base/schema.mjs';
@@ -106,7 +107,7 @@ export function parseJson(text) {
       return v;
     });
   } catch (err) {
-    return { doc: undefined, error: { reason: 'syntax', message: err instanceof Error ? err.message : String(err) } };
+    return { doc: undefined, error: { reason: 'syntax', message: err instanceof Error ? err.message : valueText(err, { quote: false }) } };
   }
   if (!finite) return { doc: undefined, error: { reason: 'finite', message: 'holds a number that is not finite' } };
   return { doc, error: null };
@@ -144,7 +145,7 @@ function unsortedRecords(value, pointer, ownKey) {
       if (compareStrings(prev, cur) > 0) return `${pointer || '/'} lists ${cur} after ${prev}`;
     }
   }
-  const entries = Array.isArray(value) ? value.map((v, i) => /** @type {[string, unknown]} */ ([String(i), v])) : Object.entries(value);
+  const entries = Array.isArray(value) ? value.map((v, i) => /** @type {[string, unknown]} */ ([`${i}`, v])) : Object.entries(value);
   for (const [key, child] of entries) {
     if (!Array.isArray(value) && isFreeData(key, ownKey)) continue;
     const found = unsortedRecords(child, `${pointer}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`, key);
@@ -161,7 +162,7 @@ function unsortedRecords(value, pointer, ownKey) {
 export function sortRecords(value, ownKey = '') {
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
-    const items = value.map((v, i) => sortRecords(v, String(i)));
+    const items = value.map((v, i) => sortRecords(v, `${i}`));
     return isRecordList(items) ? [...items].sort((a, b) => compareStrings(a.id, b.id)) : items;
   }
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, isFreeData(k, ownKey) ? v : sortRecords(v, k)]));

@@ -1,4 +1,4 @@
-import { parseTrailers } from '../git/trailers.mjs';
+import { parseTrailers } from './trailers.mjs';
 
 /** Default author-name → model family map (design D10). */
 export const DEFAULT_FAMILIES = Object.freeze([

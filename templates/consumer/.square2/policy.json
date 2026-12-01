@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "branch": "main",
+  "approvers": [
+    "your-login"
+  ],
+  "protected": [
+    ".square2/**"
+  ],
+  "max_exception_ttl_days": 90,
+  "generated": [
+    "**/generated/**"
+  ],
+  "vendored_path": "tools/square2"
+}

@@ -1,3 +1,5 @@
+import { valueText } from './diagnostics.mjs';
+
 export class ClockError extends Error {
   /** @param {string} message */
   constructor(message) {
@@ -26,7 +28,7 @@ export function isIsoDate(value) {
  * @returns {number} UTC epoch day
  */
 export function epochDay(date) {
-  if (!isIsoDate(date)) throw new ClockError(`invalid ISO date: ${date}`);
+  if (!isIsoDate(date)) throw new ClockError(`invalid ISO date: ${valueText(date, { quote: false })}`);
   return Date.parse(date + 'T00:00:00Z') / DAY_MS;
 }
 

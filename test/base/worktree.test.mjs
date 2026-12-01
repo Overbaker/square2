@@ -2,6 +2,9 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { devNull } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { GitError, git } from '../../src/base/git.mjs';
 import { ToolError } from '../../src/base/diagnostics.mjs';
@@ -420,4 +423,46 @@ test('a removal option that is no function, throws something else or does nothin
   assert.ok(err instanceof RangeError);
   rmSync(dirname(thrown), { recursive: true, force: true });
   assert.equal(repo.git(['worktree', 'list']).split('\n').length, 1);
+});
+
+test('mirrorNodeModules mirrors the root and a nested package, links workspace packages into the worktree and leaves the worktree clean', async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'square2-mirror-ws-')));
+  const dir = join(base, 'repo');
+  const tree = join(base, 'tree');
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))), GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull };
+  const sh = (/** @type {string} */ cwd, /** @type {string[]} */ args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+  try {
+    const files = {
+      '.gitignore': 'node_modules/\n',
+      'package.json': '{ "name": "root", "private": true }\n',
+      'packages/lib/package.json': '{ "name": "@w/lib", "version": "1.0.0", "main": "index.js" }\n',
+      'packages/lib/index.js': 'module.exports = 1;\n',
+      'apps/a/package.json': '{ "name": "a", "private": true }\n',
+      'apps/a/src/x.js': 'module.exports = 0;\n',
+    };
+    for (const [p, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, p)), { recursive: true });
+      writeFileSync(join(dir, p), text);
+    }
+    mkdirSync(join(dir, 'apps', 'a', 'node_modules', '@w'), { recursive: true });
+    symlinkSync('../../../../packages/lib', join(dir, 'apps', 'a', 'node_modules', '@w', 'lib'));
+    mkdirSync(join(dir, 'node_modules', '.pnpm', 'pkg@1'), { recursive: true });
+    writeFileSync(join(dir, 'node_modules', '.pnpm', 'pkg@1', 'index.js'), '');
+    sh(dir, ['init', '--quiet']);
+    sh(dir, ['add', '-A']);
+    sh(dir, ['commit', '--quiet', '--no-verify', '-m', 'c0']);
+    sh(dir, ['worktree', 'add', '--detach', '--quiet', tree, 'HEAD']);
+    try {
+      assert.equal(await mirrorNodeModules(dir, tree), 2);
+      assert.equal(realpathSync(join(tree, 'apps', 'a', 'node_modules', '@w', 'lib')), realpathSync(join(tree, 'packages', 'lib')));
+      assert.equal(realpathSync(join(tree, 'node_modules', '.pnpm')), realpathSync(join(dir, 'node_modules', '.pnpm')));
+      assert.equal(sh(tree, ['status', '--porcelain']), '');
+      const exclude = join(dir, '.git', 'info', 'exclude');
+      assert.equal(existsSync(exclude) && readFileSync(exclude, 'utf8').includes('node_modules'), false);
+    } finally {
+      sh(dir, ['worktree', 'remove', '--force', tree]);
+    }
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });

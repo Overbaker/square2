@@ -68,3 +68,23 @@ export function formatFinding({ guardrail, path, line, message, instead }) {
   const i = escapeLine(String(instead)).trim() || '-';
   return `[${g}] ${head} — Instead: ${i}`;
 }
+
+/**
+ * Name a value of unknown type in a message without ever throwing: a text as JSON (or as it is
+ * with `quote: false`), a number or a truth value as written, and any other value by a fixed word
+ * for its kind.
+ * @param {unknown} value
+ * @param {{ quote?: boolean }} [opts]
+ * @returns {string}
+ */
+export function valueText(value, { quote = true } = {}) {
+  if (typeof value === 'string') return quote ? JSON.stringify(value) : value;
+  if (typeof value === 'number' || typeof value === 'boolean') return `${value}`;
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (Array.isArray(value)) return 'a list';
+  if (typeof value === 'object') return 'an object';
+  if (typeof value === 'function') return 'a function';
+  if (typeof value === 'bigint') return 'a big integer';
+  return 'a symbol';
+}

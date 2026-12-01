@@ -184,3 +184,55 @@ test('approvals: shape, unique ids, ISO dates and an optional policy digest', ()
     assert.deepEqual(res.approvals, []);
   }
 });
+
+test('approvals: an empty or missing adr is refused', () => {
+  const a = { id: 'A-1', approver: 'approver-one', date: '2026-11-30', reason: 'agreed', adr: 'ADR-3' };
+  const empty = parseApprovals(JSON.stringify({ schema_version: 2, approvals: [{ ...a, adr: '' }] }));
+  assert.deepEqual(empty.approvals, []);
+  assert.deepEqual(empty.problems, ['/approvals/0/adr must have at least 1 characters', '/approvals/0/adr must match \\S']);
+  const { adr: _adr, ...withoutAdr } = a;
+  const missing = parseApprovals(JSON.stringify({ schema_version: 2, approvals: [withoutAdr] }));
+  assert.deepEqual(missing.approvals, []);
+  assert.deepEqual(missing.problems, ['/approvals/0 lacks required property "adr"']);
+});
+
+test('isOverWideScope: wildcard-only scopes are too wide; a scope with a literal is not', () => {
+  for (const scope of ['**/?*', '*?', '?*/**', '**', '*', './**']) assert.equal(isOverWideScope(scope), true, scope);
+  for (const scope of ['src/?', 'a/*', '**/x.ts', 'src/**']) assert.equal(isOverWideScope(scope), false, scope);
+});
+
+test('baseline: backslash and absolute paths, control characters and an invalid guardrail id are refused; a good entry is kept', () => {
+  const good = entry('S2-DEP-VENDOR', 'apps/a.ts', 'pg');
+  /** @type {Array<[Record<string, unknown>, string]>} */
+  const bad = [
+    [{ ...good, path: 'apps\\a.ts' }, 'entry 0 (S2-DEP-VENDOR apps\\a.ts) path is not a normalized POSIX path'],
+    [{ ...good, path: '/apps/a.ts' }, 'entry 0 (S2-DEP-VENDOR /apps/a.ts) absolute path not allowed: "/apps/a.ts"'],
+    [{ ...good, subject: 'p\u0000g' }, 'entry 0 (S2-DEP-VENDOR apps/a.ts) subject contains a control character'],
+    [{ ...good, path: 'a\u0000.ts' }, 'entry 0 (S2-DEP-VENDOR a\u0000.ts) control character in path: "a\\u0000.ts"'],
+    [{ ...good, guardrail: 'bad id' }, '/entries/0/guardrail must match ^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$'],
+  ];
+  for (const [e, problem] of bad) {
+    const res = parseBaseline(JSON.stringify({ schema_version: 2, entries: [e] }));
+    assert.ok(res.problems.includes(problem), `${problem}: ${res.problems.join(' | ')}`);
+    assert.deepEqual(res.baseline.entries, []);
+  }
+  const res = parseBaseline(JSON.stringify({ schema_version: 2, entries: [good] }));
+  assert.deepEqual(res.problems, []);
+  assert.deepEqual(res.baseline.entries, [good]);
+});
+
+test('the required texts of an exception refuse an empty or blank value and name the field', () => {
+  for (const field of ['id', 'reason', 'owner', 'adr', 'renews']) {
+    for (const v of ['x', ' ', '\t', '', ' y ']) {
+      const value = field === 'renews' && v === 'x' ? 'E-0' : v;
+      const res = check([{ ...BASE, [field]: value }]);
+      if (v.trim() === '') {
+        assert.equal(res.exceptions.length, 0, `${field} ${JSON.stringify(value)}`);
+        assert.ok(res.problems.length >= 1 && res.problems.every((p) => p.startsWith(`/exceptions/0/${field} must `)), `${field} ${JSON.stringify(value)}: ${res.problems.join(' | ')}`);
+      } else {
+        assert.deepEqual(res.problems, [], `${field} ${JSON.stringify(value)}`);
+        assert.equal(res.exceptions.length, 1, `${field} ${JSON.stringify(value)}`);
+      }
+    }
+  }
+});

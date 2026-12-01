@@ -247,3 +247,11 @@ test('a guardrail moved from enforce to observe with its entry left: stale, exit
   assert.equal(again.exit, 0);
   assert.deepEqual(again.classification.stale, []);
 });
+
+test('the baseline counts findings as a multiset, not by the values of their occurrence indexes', () => {
+  const [f] = finalizeFindings([{ guardrail: VENDOR, path: 'apps/a.ts', subject: 'pg', line: 3 }], G);
+  const gappy = [{ ...f, occurrence: 5 }, { ...f, occurrence: 7, line: 9 }];
+  const c = classOf(gappy, baselineOf([f]));
+  assert.equal(c.findings.filter((x) => x.class === 'baselined').length, 1);
+  assert.equal(c.findings.filter((x) => x.class === 'new').length, 1);
+});

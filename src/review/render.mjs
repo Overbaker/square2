@@ -5,39 +5,7 @@
  * model text is sanitised before it is used.
  */
 
-/** Shapes of credentials that must never be published. */
-export const SECRET_PATTERNS = Object.freeze([
-  /\bgh[pousr]_[A-Za-z0-9]{36,}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{60,}\b/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bASIA[0-9A-Z]{16}\b/,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b/,
-  /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/,
-  /\bAIza[0-9A-Za-z_-]{35}\b/,
-  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
-  /\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*["']?[A-Za-z0-9+/_\-]{24,}/i,
-  /\bAccountKey=[A-Za-z0-9+/=]{40,}/,
-]);
-
-/** Prefixed credential shapes, also checked on joined neighbouring words (key=value and key-name shapes are not: prose would match). */
-const WINDOW_PATTERNS = Object.freeze(SECRET_PATTERNS.filter((p) => !/password|AccountKey/.test(p.source)));
-
-/** Shape-only patterns: checked on the text as written, never on its separator-free form (prose would match). */
-const SHAPE_PATTERNS = Object.freeze([
-  /(?<![A-Za-z0-9])[A-Za-z0-9]{84}(?![A-Za-z0-9])/,
-]);
-
-/**
- * The text as a secret check sees it: NFKC, then every control and format
- * character (Cc, Cf: zero-width and bidi marks, soft hyphen, BOM, word
- * joiners) removed; line breaks and tabs become spaces.
- * @param {string} text
- * @returns {string}
- */
-export function normalizeForSecrets(text) {
-  return text.normalize('NFKC').replace(/[\t\n\r\v\f]/g, ' ').replace(/[\p{Cc}\p{Cf}]/gu, '');
-}
+import { looksSecret, normalizeForSecrets } from '../base/secrets.mjs';
 
 /** Per-field length caps for model text in issues. */
 export const FIELD_CAPS = Object.freeze({ title: 200, body: 4000, failure_case: 4000, suggestion: 4000, evidence: 2000 });
@@ -73,36 +41,13 @@ export function capChecked(text, max) {
 export class SecretError extends Error {}
 
 /**
- * @param {string} text
- * @returns {boolean}
- */
-export function looksSecret(text) {
-  const norm = normalizeForSecrets(text);
-  for (const t of new Set([text, norm])) {
-    if (SECRET_PATTERNS.some((p) => p.test(t)) || SHAPE_PATTERNS.some((p) => p.test(t))) return true;
-    for (const m of t.matchAll(/(?<![0-9A-Fa-f])[0-9a-f]{32}(?![0-9A-Fa-f])/g)) {
-      const at = m.index ?? 0;
-      const near = t.slice(Math.max(0, at - 40), at) + t.slice(at + 32, at + 72);
-      if (/key|secret|token|api/i.test(near)) return true;
-    }
-  }
-  // a prefixed credential split into up to four pieces by spaces, dashes, dots or colons is still one
-  const words = norm.split(/\s+/).filter((w) => w !== '');
-  for (let i = 0; i < words.length; i++) {
-    const joined = words.slice(i, i + 4).join('');
-    if (WINDOW_PATTERNS.some((p) => p.test(joined) || p.test(joined.replace(/[-.:/]+/g, '')))) return true;
-  }
-  return false;
-}
-
-/**
  * Neutralise every mention (a zero-width space after the at sign), so finding
  * issues and their comments never notify anyone.
  * @param {string} text
  * @returns {string}
  */
 export function noMentions(text) {
-  return text.replace(/@(?=[A-Za-z0-9_-])/g, '@​');
+  return text.replace(/@(?=[A-Za-z0-9_-])/g, '@\u200b');
 }
 
 /**
@@ -111,7 +56,7 @@ export function noMentions(text) {
  * @returns {boolean}
  */
 export function hasMention(text) {
-  return /(^|[^A-Za-z0-9_`​])@[A-Za-z0-9]/.test(text);
+  return /(^|[^A-Za-z0-9_`\u200b])@[A-Za-z0-9]/.test(text);
 }
 
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9._-]+)?$/;
@@ -212,7 +157,7 @@ export function titleText(text) {
 }
 
 /**
- * Model text that must keep its exact characters (rule YAML, fixture
+ * Model text that must keep its exact characters (a guardrail record in JSON, fixture
  * files): an HTML `<pre>` block with `& < >` and backticks as entities, so it renders
  * verbatim, cannot break out, and Markdown inside is not interpreted.
  * @param {string} text
@@ -249,13 +194,8 @@ const LABELS = /** @type {const} */ ({
     moreItems: (/** @type {number} */ n) => `(${n} more questions, suggestions or notes not shown)`,
     digestTruncated: (/** @type {number} */ n) => `… [digest truncated: ${n} characters]`,
     usage: 'Usage', tokens: 'tokens', input: 'input', cached: 'cached', output: 'output', cost: 'estimated cost',
-    overflow: (/** @type {number} */ n, /** @type {number} */ cap, /** @type {number} */ remaining) => `square²: ${n} item(s) not filed because the run reached max_new_issues_per_run (configured: ${cap}; remaining for findings after escapes: ${remaining}):`,
-    candidate: (/** @type {string} */ id, /** @type {string} */ label) => `Rule candidate \`${id}\` (label ${label}; never enabled automatically). Replay: fires on born_from, not on its parent.`,
-    credited: 'credited: fixed by',
-    escapeIntro: 'Escape record: a fix commit on the integration branch that no earlier layer caught.',
-    escapeClassify: 'Classify by adding one `layer:<name>` label (for example layer:gate, layer:tests, layer:review or layer:human) and record the follow-up. square² never sets it.',
-    trailers: 'Trailers', files: 'Changed files',
-    escapes: 'Escapes awaiting classification',
+    overflow: (/** @type {number} */ n, /** @type {number} */ cap) => `square²: ${n} item(s) not filed because the run reached max_new_issues_per_run (${cap}):`,
+    candidate: (/** @type {string} */ id, /** @type {string} */ label) => `Guardrail candidate \`${id}\` (label ${label}; state proposed, never enabled automatically). Replay: fires on the commit that brought the defect, not on its parent.`,
   },
   zh: {
     severity: '严重程度', location: '位置', symbol: '符号', range: '范围', group: '分组', commit: '提交',
@@ -271,13 +211,8 @@ const LABELS = /** @type {const} */ ({
     moreItems: (/** @type {number} */ n) => `（另有 ${n} 条问题、建议或备注未显示）`,
     digestTruncated: (/** @type {number} */ n) => `…［摘要已截断：${n} 个字符］`,
     usage: '用量', tokens: '令牌', input: '输入', cached: '缓存', output: '输出', cost: '估算费用',
-    overflow: (/** @type {number} */ n, /** @type {number} */ cap, /** @type {number} */ remaining) => `square²：本次运行达到 max_new_issues_per_run（配置：${cap}；逃逸记录之后剩余给发现的额度：${remaining}），${n} 项未建议题：`,
-    candidate: (/** @type {string} */ id, /** @type {string} */ label) => `规则候选 \`${id}\`（标签 ${label}；不会自动启用）。回放：在 born_from 触发，在父提交上不触发。`,
-    credited: 'credited: fixed by',
-    escapeIntro: '逃逸记录：集成分支上的修复提交，此前各层均未发现。',
-    escapeClassify: '请添加一个 `layer:<name>` 标签（例如 layer:gate、layer:tests、layer:review 或 layer:human）进行分类并记录后续措施。square² 从不设置该标签。',
-    trailers: 'Trailers', files: '变更文件',
-    escapes: 'Escapes awaiting classification',
+    overflow: (/** @type {number} */ n, /** @type {number} */ cap) => `square²：本次运行达到 max_new_issues_per_run（${cap}），${n} 项未建议题：`,
+    candidate: (/** @type {string} */ id, /** @type {string} */ label) => `护栏候选 \`${id}\`（标签 ${label}；状态 proposed，不会自动启用）。回放：在引入缺陷的提交上触发，在父提交上不触发。`,
   },
 });
 
@@ -437,16 +372,6 @@ export function renderResolved(sha, evidence, language) {
   return `${L(language).resolved} ${plainSha(sha)}${safe.length ? `\n\n${safe.join('\n')}` : ''}\n`;
 }
 
-/**
- * Comment on a gate or review issue whose finding a fix commit addressed.
- * @param {string} sha
- * @param {'en' | 'zh'} [language]
- * @returns {string}
- */
-export function renderCredited(sha, language) {
-  return `${L(language).credited} ${plainSha(sha)}\n`;
-}
-
 /** Shown in place of commit text that looks like a secret. */
 export const REDACTED = '<redacted>';
 
@@ -463,55 +388,6 @@ export function commitTextSecret(value, key) {
   const candidates = [value, v, v.replace(/[\s\-_.:/\\]+/g, '')];
   if (key !== undefined) candidates.push(`${key}: ${value}`, `${normalizeForSecrets(key)}: ${v}`);
   return candidates.some((t) => looksSecret(t));
-}
-
-/**
- * Title and body (without the markers) of an escape record: a fix commit no
- * earlier layer caught. The layer stays unclassified until a human sets a
- * `layer:*` label. Only the trailers passed in are shown (the caller
- * allow-lists them); every commit string is escaped, and secret-shaped text
- * is replaced by `<redacted>`.
- * @param {{ fix_sha: string, subject: string, introducing: string, files: string[], trailers: { key: string, value: string }[] }} e
- * @param {'en' | 'zh'} [language]
- * @returns {{ title: string, body: string }}
- */
-export function renderEscapeIssue(e, language) {
-  const t = L(language);
-  /**
-   * The whole value is checked before it is truncated; a secret anywhere in it redacts the field.
-   * @param {string} value @param {(v: string) => string} show @param {number} [max] @param {string} [key]
-   */
-  const safe = (value, show, max, key) => {
-    if (value === REDACTED || commitTextSecret(value, key)) return REDACTED;
-    try {
-      return show(max === undefined ? value : capText(value, max));
-    } catch (err) {
-      if (err instanceof SecretError) return REDACTED;
-      throw err;
-    }
-  };
-  const subjectText = e.subject.replace(/\r/g, '');
-  const subject = safe(subjectText, titleText, FIELD_CAPS.title);
-  const lines = [
-    `_${t.escapeIntro}_`,
-    '',
-    `- fix: ${shaText(e.fix_sha)}`,
-    `- introducing: ${/^[0-9a-f]{7,40}$/.test(e.introducing) ? shaText(e.introducing) : 'unknown'}`,
-    `- layer: unclassified`,
-    `- subject: ${safe(subjectText, escapeMd, FIELD_CAPS.title)}`,
-  ];
-  if (e.trailers.length > 0) {
-    lines.push('', `### ${t.trailers}`, '');
-    for (const tr of e.trailers.slice(0, 20)) {
-      const key = /^[A-Za-z0-9][A-Za-z0-9-]*$/.test(tr.key) ? tr.key : REDACTED;
-      lines.push(`- ${key}: ${safe(tr.value.replace(/\r/g, ''), escapeMd, 300, tr.key)}`);
-    }
-  }
-  lines.push('', `### ${t.files}`, '');
-  for (const f of e.files.slice(0, 200)) lines.push(`- ${safe(f, sanitizeCode)}`);
-  if (e.files.length > 200) lines.push(`- … [${e.files.length - 200} more files]`);
-  lines.push('', t.escapeClassify);
-  return { title: clip(`escape: ${subject}`, FIELD_CAPS.title + 40), body: capBody(`${lines.join('\n')}\n`) };
 }
 
 /**
@@ -543,22 +419,24 @@ export function renderCandidateNote(ruleId, body, language) {
 }
 
 /**
- * The `square2:rule-candidate` comment body: rule, fixtures and replay result.
- * @param {{ candidate: { rule: { id: string }, ruleYaml: string, fixtures: { bad: { path: string, content: string }[], good: { path: string, content: string }[] } }, report: { commit: { sha: string } }, issue: number, language?: 'en' | 'zh' }} c
+ * The `square2:rule-candidate` comment body: the guardrail record in state proposed, its fixtures
+ * and the replay result.
+ * @param {{ candidate: { guardrail: { id: string }, fixtures: { bad: { path: string, content: string }[], good: { path: string, content: string }[] } }, report: { commit: { sha: string } }, issue: number, language?: 'en' | 'zh' }} c
  * @returns {string}
  */
 export function renderCandidateComment(c) {
   const zh = c.language === 'zh';
-  const id = escapeMd(c.candidate.rule.id);
+  const gid = c.candidate.guardrail.id;
+  const id = escapeMd(gid);
   const files = (/** @type {{ path: string, content: string }[]} */ list, /** @type {'bad' | 'good'} */ kind) =>
-    list.map((f) => `${escapeMd(`.square2/fixtures/${c.candidate.rule.id}/${kind}/${f.path}`)}\n\n${preBlock(f.content)}`).join('\n\n');
+    list.map((f) => `${escapeMd(`.square2/fixtures/${gid}/${kind}/${f.path}`)}\n\n${preBlock(f.content)}`).join('\n\n');
   const sha = shaText(c.report.commit.sha.slice(0, 12));
   const lines = [
-    `<!-- square2:rule-candidate:${c.candidate.rule.id.replace(/[^A-Za-z0-9_.-]/g, '')} -->`,
+    `<!-- square2:rule-candidate:${gid.replace(/[^A-Za-z0-9_.-]/g, '')} -->`,
     zh
-      ? `### 规则候选 ${id}（来自 #${Number(c.issue)}）\n\n回放：在 ${sha} 触发，在父提交上不触发。规则不会自动启用；提交下列文件到 .square2/ 后才会生效。`
-      : `### Rule candidate ${id} (from #${Number(c.issue)})\n\nReplay: fires on ${sha}, not on its parent. It is not enabled automatically; it takes effect only after a human commits these files under .square2/.`,
-    `${escapeMd(`.square2/rules/${c.candidate.rule.id.toLowerCase()}.yaml`)}\n\n${preBlock(c.candidate.ruleYaml)}`,
+      ? `### 护栏候选 ${id}（来自 #${Number(c.issue)}）\n\n回放：在 ${sha} 触发，在父提交上不触发。状态为 proposed，不会自动启用；把记录加入 .square2/guardrails.json、把夹具提交到 .square2/fixtures/ 后才会生效。`
+      : `### Guardrail candidate ${id} (from #${Number(c.issue)})\n\nReplay: fires on ${sha}, not on its parent. Its state is proposed, so it is not enabled automatically; it takes effect only after a human adds the record to .square2/guardrails.json and commits the fixtures under .square2/fixtures/.`,
+    `${escapeMd('.square2/guardrails.json')}\n\n${preBlock(`${JSON.stringify(c.candidate.guardrail, null, 2)}\n`)}`,
     files(c.candidate.fixtures.bad, 'bad'),
   ];
   if (c.candidate.fixtures.good.length > 0) lines.push(files(c.candidate.fixtures.good, 'good'));
@@ -607,7 +485,6 @@ export function estimateCost(usage, pricePerMillion) {
  * @property {boolean} [sameFamily]
  * @property {Usage | null} [usage]
  * @property {{ amount: number, currency: string } | null} [cost]
- * @property {{ number: number, url: string, title: string }[]} [escapes] open escape issues without a `layer:*` label
  */
 
 /**
@@ -679,9 +556,6 @@ export function renderDigest(d) {
     }));
   }
   if (allItems > DIGEST_ITEMS) lines.push('', t.moreItems(allItems - DIGEST_ITEMS));
-  if (x.escapes && x.escapes.length > 0) {
-    lines.push('', `**${t.escapes}**`, ...x.escapes.map((e) => `- [#${Number(e.number)}](${e.url}) ${safe(e.title)}`));
-  }
   if (x.usage) {
     const cost = x.cost ? `, ${t.cost} ${x.cost.amount} ${x.cost.currency}` : '';
     lines.push('', `${t.usage}: ${t.input} ${x.usage.input}, ${t.cached} ${x.usage.cached}, ${t.output} ${x.usage.output} ${t.tokens}${cost}`);
@@ -702,13 +576,13 @@ export const DIGEST_ITEMS = 20;
 export const MAX_DIGEST = 60000;
 
 /**
- * @param {{ inputId: string, overflow: { label: string, title: string, key: string }[], cap: number, remaining?: number, language?: 'en' | 'zh' }} o `cap`: the configured max_new_issues_per_run; `remaining`: what was left of it for findings (default all)
+ * @param {{ inputId: string, overflow: { label: string, title: string, key: string }[], cap: number, language?: 'en' | 'zh' }} o `cap`: max_new_issues_per_run
  * @returns {string}
  */
 export function renderOverflow(o) {
   return [
     `<!-- square2:overflow:${o.inputId} -->`,
-    L(o.language).overflow(o.overflow.length, o.cap, o.remaining ?? o.cap),
+    L(o.language).overflow(o.overflow.length, o.cap),
     '',
     ...o.overflow.map((f) => {
       let title;
@@ -722,6 +596,23 @@ export function renderOverflow(o) {
   ].join('\n') + '\n';
 }
 
+/** Shown in the step summary in place of a text that the cleaning refuses. */
+export const WITHHELD = '(text withheld: it looks like a secret)';
+
+/**
+ * A text of the step summary: one line, cleaned and capped as a published text, or WITHHELD.
+ * @param {string} text
+ * @returns {string}
+ */
+function summaryText(text) {
+  try {
+    return escapeMd(capChecked(String(text).replace(/\s+/g, ' ').trim(), FIELD_CAPS.evidence));
+  } catch (err) {
+    if (err instanceof SecretError) return WITHHELD;
+    throw err;
+  }
+}
+
 /**
  * Markdown step summary for a review run (also used for `review-error`).
  * @param {{ status: 'ok' | 'review-error' | 'skipped', reason?: string, published?: number, demoted?: number, duplicates?: number, rejected?: number, errors?: string[], usage?: Usage | null, cost?: { amount: number, currency: string } | null, sameFamily?: boolean }} s
@@ -729,10 +620,10 @@ export function renderOverflow(o) {
  */
 export function renderStepSummary(s) {
   const lines = [`## square² review: ${s.status}`];
-  if (s.reason) lines.push('', s.reason);
+  if (s.reason) lines.push('', summaryText(s.reason));
   if (s.status === 'ok') lines.push('', `- published: ${s.published ?? 0}`, `- demoted: ${s.demoted ?? 0}`, `- duplicates: ${s.duplicates ?? 0}`, `- rejected: ${s.rejected ?? 0}`);
   if (s.sameFamily) lines.push('- same-family');
-  for (const e of s.errors ?? []) lines.push(`- error: ${e.replace(/\n/g, ' ')}`);
+  for (const e of s.errors ?? []) lines.push(`- error: ${summaryText(e)}`);
   if (s.usage) lines.push(`- usage: input ${s.usage.input}, cached ${s.usage.cached}, output ${s.usage.output}${s.cost ? `; estimated cost ${s.cost.amount} ${s.cost.currency}` : ''}`);
   return `${lines.join('\n')}\n`;
 }

@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { ToolError } from '../../base/diagnostics.mjs';
 import { globProblem, matchAny, matchGlob } from '../../base/glob.mjs';
+import { isOsError } from '../../base/process.mjs';
 import { unitOf } from '../../model/architecture.mjs';
 
 /** @typedef {import('../../model/architecture.mjs').Architecture} Architecture */
@@ -38,14 +39,6 @@ export function relativePathProblem(path) {
   if (/^\s|\s$/.test(path)) return 'starts or ends with white space';
   if (path.split('/').some((s) => s === '' || s === '.' || s === '..')) return 'is not normalised (an empty, . or .. segment)';
   return null;
-}
-
-/**
- * @param {unknown} err
- * @returns {err is NodeJS.ErrnoException & { code: string, errno: number }} whether it is an error of the operating system
- */
-function isOsError(err) {
-  return err instanceof Error && typeof (/** @type {any} */ (err).errno) === 'number' && typeof (/** @type {any} */ (err).code) === 'string';
 }
 
 /**

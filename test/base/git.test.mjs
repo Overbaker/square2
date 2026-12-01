@@ -9,6 +9,7 @@ import { GIT_REDIRECT_VARS, GitError, NO_HOOKS, cleanHead, convertedLineEnds, gi
 import { archiveTree } from '../../src/base/git/archive.mjs';
 import { nameStatus, resolveCommit } from '../../src/base/git/diff.mjs';
 import { blobAt, blobText } from '../../src/base/git/show.mjs';
+import { isNoCommit } from '../../src/base/git/show.mjs';
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
@@ -492,4 +493,22 @@ test('convertedLineEnds reads the line-end fields only, never the path', async (
   commit(dir, 'one');
   put(dir, 'w/crlf/c.txt', 'a\r\nb\r\n');
   assert.deepEqual(await convertedLineEnds(dir, ['i/lf/w/crlf/a.txt', 'w/mixed/b.txt', 'w/crlf/c.txt']), ['w/crlf/c.txt']);
+});
+
+test('blobAt maps a missing or unusable base to no-commit, a missing path to absent and a file to its blob', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'square2-show-'));
+  try {
+    sh(dir, ['init', '-q', '-b', 'main']);
+    put(dir, 'a.txt', 'hello\n');
+    const sha = commit(dir, 'a');
+    for (const base of [undefined, null, '', '0'.repeat(40), 'f'.repeat(40), '--output=x']) {
+      assert.deepEqual(await blobAt(dir, base, 'a.txt'), { kind: 'no-commit' }, String(base));
+    }
+    assert.ok(isNoCommit('000000'));
+    assert.deepEqual(await blobAt(dir, sha, 'missing.txt'), { kind: 'absent' });
+    assert.deepEqual(await blobAt(dir, sha, 'a.txt'), { kind: 'blob', text: 'hello\n' });
+    assert.equal(blobText({ kind: 'absent' }), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

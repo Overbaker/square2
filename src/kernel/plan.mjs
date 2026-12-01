@@ -1,5 +1,5 @@
 import { compareStrings } from '../base/canonical-json.mjs';
-import { ToolError } from '../base/diagnostics.mjs';
+import { ToolError, valueText } from '../base/diagnostics.mjs';
 import { globProblem, matchGlob } from '../base/glob.mjs';
 import { runs } from '../model/guardrails.mjs';
 import { checkNameOf } from '../checks/index.mjs';
@@ -39,7 +39,7 @@ function runnable(guardrails) {
 function checkedGlobs(only) {
   if (!Array.isArray(only) || only.length === 0) throw new ToolError(USAGE, '--only needs at least one guardrail id glob', 'name the guardrails to run, for example --only \'S2-DEP-*\'');
   for (const glob of only) {
-    if (typeof glob !== 'string') throw new ToolError(USAGE, `--only holds ${String(glob)}, which is no glob`, 'give --only guardrail id globs');
+    if (typeof glob !== 'string') throw new ToolError(USAGE, `--only holds ${valueText(glob, { quote: false })}, which is no glob`, 'give --only guardrail id globs');
     const problem = globProblem(glob);
     if (problem !== null) throw new ToolError(USAGE, `--only ${JSON.stringify(glob)} ${problem}`, 'give --only a valid guardrail id glob');
   }

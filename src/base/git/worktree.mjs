@@ -3,20 +3,13 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { ToolError } from '../diagnostics.mjs';
 import { GitError, git, runGit } from '../git.mjs';
+import { isOsError, onInterrupt } from '../process.mjs';
 
 /** What every message shows instead of the temporary directory of a replay. */
 export const WORKTREE_LABEL = '<replay worktree>';
 
 /** The most days that `commitsSince` callers may ask for. */
 export const MAX_SINCE_DAYS = 3650;
-
-/**
- * @param {unknown} err
- * @returns {err is NodeJS.ErrnoException & { code: string, errno: number }} whether it is an error of the operating system
- */
-export function isOsError(err) {
-  return err instanceof Error && typeof (/** @type {any} */ (err).errno) === 'number' && typeof (/** @type {any} */ (err).code) === 'string';
-}
 
 /**
  * @param {string} rev
@@ -327,8 +320,9 @@ function scrubbed(err, paths) {
  * Run `body` in a temporary detached worktree of `first`, in a new directory of the system's
  * temporary directory outside the repository. `checkout(sha)` moves it to another commit. The
  * work tree and the index of the repository are never touched. The worktree is removed on every
- * path, also when `body` throws; on SIGINT or SIGTERM its directory is deleted before the signal
- * goes on (git forgets the worktree at its next prune). The removal never throws and never
+ * path, also when `body` throws. On SIGINT, SIGTERM or SIGHUP (see onInterrupt) the programs
+ * that were started are stopped, no further step of `body` starts a program in the tree, the
+ * worktree is removed through git with its directory, and the process ends by the signal. The removal never throws and never
  * replaces the result or the error of `body`: when something is left, `notice` gets one line.
  * Every GitError and ToolError that leaves has the temporary directory replaced by
  * WORKTREE_LABEL. A temporary directory inside the repository, or one that cannot be written, is
@@ -362,41 +356,41 @@ export async function withTemporaryWorktree(root, first, body, opts = {}) {
   }
   const tree = join(tmp, 'tree');
   const hidden = [tree, tmp];
-  /** @param {NodeJS.Signals} signal */
-  const onSignal = (signal) => {
-    removeTree(tmp);
-    process.off('SIGINT', onSignal);
-    process.off('SIGTERM', onSignal);
-    process.kill(process.pid, signal);
-  };
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
-  let added = false;
-  /** @param {string} sha */
-  const checkout = async (sha) => {
-    await checkoutDetached(tree, sha);
-    if (mirror) await mirrorNodeModules(realRoot, tree);
-  };
-  try {
-    await addWorktree(realRoot, tree, first);
-    added = true;
-    if (mirror) await mirrorNodeModules(realRoot, tree);
-    return await body(tree, checkout);
-  } catch (err) {
-    throw scrubbed(err, hidden);
-  } finally {
-    process.off('SIGINT', onSignal);
-    process.off('SIGTERM', onSignal);
+  /** @type {Promise<void> | null} */
+  let adding = null;
+  /** @type {Promise<string | null> | null} */
+  let cleaning = null;
+  /** @returns {Promise<string | null>} the code of what is left, or null */
+  const cleanup = () => (cleaning ??= (async () => {
+    if (adding) await adding.catch(() => {});
     /** @type {string | null} */
     let left = null;
     try {
-      if (added) await quietGit(realRoot, ['worktree', 'remove', '--force', '--force', '--end-of-options', tree]);
+      await quietGit(realRoot, ['worktree', 'remove', '--force', '--force', '--end-of-options', tree]);
       left = removeTree(tmp, opts.remove);
       await quietGit(realRoot, ['worktree', 'prune']);
     } catch (err) {
       left = isOsError(err) ? err.code : 'error';
     }
     if (left === null && exists(tmp)) left = 'still there';
+    return left;
+  })());
+  const guard = onInterrupt(cleanup);
+  /** @param {string} sha */
+  const checkout = async (sha) => {
+    await checkoutDetached(tree, sha);
+    if (mirror && guard.signal === null) await mirrorNodeModules(realRoot, tree);
+  };
+  try {
+    adding = addWorktree(realRoot, tree, first);
+    await adding;
+    if (mirror && guard.signal === null) await mirrorNodeModules(realRoot, tree);
+    if (guard.signal !== null) await new Promise(() => {});
+    return await body(tree, checkout);
+  } catch (err) {
+    throw scrubbed(err, hidden);
+  } finally {
+    const left = /** @type {string | null} */ (await guard.finish());
     if (left !== null) opts.notice?.(`notice: a temporary directory of the replay could not be removed (${left}); delete it by hand, and git worktree prune forgets it`);
   }
 }

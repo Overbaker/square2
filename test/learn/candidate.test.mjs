@@ -127,3 +127,24 @@ test('scenario: Old setting (held by the model layer: src/model/load.mjs with th
   const model = await loadModel(repo.root, { today: TODAY });
   assert.ok(model.diagnostics.some((d) => d.startsWith('[S2-MODEL] .square2/review.json') && d.includes('escapes')), model.diagnostics.join('\n'));
 });
+
+test('evaluateCandidate: with the shortened commit id among the replayed commits, a candidate is posted iff the replay ran on the full commit, fired on it and not on its parent', async () => {
+  const born = createRepo();
+  const { root } = born;
+  const BORN = born.git(['rev-parse', 'HEAD']);
+  const files = candidateFiles(candidateRecord({ proof: { kind: 'failure', commit: BORN, replay: `.square2/replay/${CANDIDATE_ID}.json` } }));
+  await fc.assert(
+    fc.asyncProperty(fc.boolean(), fc.boolean(), fc.constantFrom(BORN, BORN.slice(0, 12), SHA('d')), fc.boolean(), async (fires, parentFires, sha, throws) => {
+      /** @type {typeof replay} */
+      const fake = async () => {
+        if (throws) throw new ToolError('S2-TOOL', 'engine failed', 'run again');
+        const report = /** @type {import('../../src/learn/replay.mjs').ReplayReport} */ ({ schema_version: 2, guardrail: CANDIDATE_ID, commit: { sha, fires }, parent: { sha: SHA('e'), fires: parentFires } });
+        return { guardrail: CANDIDATE_ID, results: [{ report, text: '', newly: fires && !parentFires, findings: [] }] };
+      };
+      const res = await evaluateCandidate({ root, candidate: files.file, fixtures: files.fixtures, replay: fake });
+      assert.equal(res.post, !throws && fires && !parentFires && sha === BORN, JSON.stringify({ fires, parentFires, sha, throws, reason: res.reason }));
+      if (!throws && sha === BORN.slice(0, 12)) assert.equal(res.reason, 'replay ran on another commit');
+    }),
+    { numRuns: 200 },
+  );
+});

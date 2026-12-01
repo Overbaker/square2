@@ -131,3 +131,13 @@ test('the repository path "." has a pinned fingerprint; toPosixPath still refuse
   }
   assert.equal(fingerprint('S2-A-B', 'src/a.ts', 'pg'), '38df6f0146579dbef041fcb807457a820470b85746167400cfae00f2d3fb1b7c');
 });
+
+test('sha256Hex matches the known vectors and node:crypto for strings and bytes', () => {
+  assert.equal(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  assert.equal(sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  assert.equal(sha256Hex(new Uint8Array([0x61, 0x62, 0x63])), sha256Hex('abc'));
+  for (const s of ['', 'abc', 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(64), 'x'.repeat(200), 'é😀\u0000', 'héllo 😀 \u0000 z', '\ud800']) {
+    assert.equal(sha256Hex(s), createHash('sha256').update(s, 'utf8').digest('hex'), JSON.stringify(s));
+  }
+  assert.equal(fingerprint('R-1', './a\\b.ts', '  x   y '), sha256Hex('R-1\u0000a/b.ts\u0000x y'));
+});

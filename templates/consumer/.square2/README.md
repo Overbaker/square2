@@ -42,3 +42,45 @@ workflow off. Removing files is not needed.
 A rule is admitted only from a real past defect: `born_from: <sha>` plus `.square2/replay/<id>.json`
 showing it fires on that commit and not on its parent (`square2 replay --rule <id> --commit <sha>`).
 See square²'s `docs/dune-rules.md`.
+
+## Settings
+
+The model files are JSON (`schemas/model.v2.json` of square²). The values marked CONSUMER below are
+examples: replace them with your own.
+
+`policy.json`:
+
+- `branch`: the integration branch. The gate publishes issues only for pushes here, and the review
+  runs on it. CONSUMER: your integration branch (also in `.github/workflows/square2-gate.yml`).
+- `approvers`: who may approve a weaker model or baseline growth. CONSUMER: your logins.
+- `protected`: paths whose change needs an approval.
+- `max_exception_ttl_days`: the longest time an exception may live.
+- `generated`: globs that are never gated or reviewed. CONSUMER: your generated paths.
+- `vendored_path`: where the vendored copy of square² lives.
+- `engines`: CONSUMER, only the engines your guardrails use, for example
+  `"depcruise": { "config": ".dependency-cruiser.cjs" }`, `"eslint": { "config": "eslint.config.mjs" }`
+  and `"ruff": { "command": ["pipx", "run", "ruff==<version>"] }`.
+
+`guardrails.json` holds no guardrail yet.
+
+`review.json` (the review is advisory):
+
+- `language`: `en`, `zh` or `auto`.
+- `notify`: logins mentioned once in each run digest (nowhere else). CONSUMER: your logins.
+- `max_new_issues_per_run`: the cap on new issues of one run.
+- `reviewers`: primary first; a reviewer in an author's family is used only when nothing else is
+  configured. CONSUMER: `model` is your Azure OpenAI deployment name (also `vars.SQ2_REVIEW_MODEL`).
+- `risk_paths`: groups touching these are reviewed first and keep their diffs when trimmed.
+  CONSUMER: your risky paths.
+- `exclude`: globs the review never reads. CONSUMER: your vendored or third-party paths.
+- `max_findings`, `max_input_tokens`, `max_calls_per_run`: the limits of one review run.
+- `skip_note`: `true` puts a note on the state issue when nothing fits the input budget.
+- `trailers`: CONSUMER, only if your commits carry trailers beyond Co-Authored-By. `author` names the
+  trailers whose values name the writers (default Co-Authored-By), `change_id` the trailers that make
+  a commit join that change's review group (default none), `provenance` further trailers kept in the
+  commit messages the review reads, such as your reviewer trailer (default none).
+- `budget`: the minutes budget, with a warning on the state issue above the pro-rata threshold
+  times 1.2. A run is estimated as its wall time (`updated_at - run_started_at`) times its job count,
+  default 1. The square² workflows run their jobs one after another, so 1 is right for them. For a
+  workflow whose jobs run in parallel, set how many run at once in `jobs`, for example
+  `"jobs": { "other-workflow.yml": 3 }`.

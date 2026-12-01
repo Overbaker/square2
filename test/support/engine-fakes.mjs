@@ -64,6 +64,7 @@ export const fakeRun = async (argv, opts) => {
   }
   if (tool === 'ruff') {
     const files = args.slice(args.indexOf('--') + 1);
+    /** @type {Array<Record<string, unknown>>} */
     const out = [];
     for (const f of files) {
       readFileSync(isAbsolute(f) ? f : join(opts.cwd, f), 'utf8').split('\n').forEach((l, i) => {

@@ -1,4 +1,4 @@
-import { canonicalStringify } from '../core/canonical-json.mjs';
+import { canonicalStringify } from '../base/canonical-json.mjs';
 import { fenced, renderTemplate } from './prompt.mjs';
 
 /**

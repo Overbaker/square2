@@ -1,5 +1,5 @@
 import { compareStrings } from '../base/canonical-json.mjs';
-import { ToolError } from '../base/diagnostics.mjs';
+import { ToolError, valueText } from '../base/diagnostics.mjs';
 import { FingerprintInputError, findingPath, fingerprint, hasControlChar, normalizeSubject } from '../base/fingerprint.mjs';
 
 /** @typedef {import('../checks/index.mjs').RawFinding} RawFinding */
@@ -87,14 +87,6 @@ function engineFailed(message, cause) {
 }
 
 /**
- * @param {unknown} value
- * @returns {string}
- */
-function shown(value) {
-  return typeof value === 'string' ? JSON.stringify(value) : String(value);
-}
-
-/**
  * @param {unknown} n
  * @returns {number | null}
  */
@@ -138,7 +130,7 @@ export function finalizeFindings(raw, guardrails) {
   for (const [index, r] of raw.entries()) {
     if (r === null || typeof r !== 'object' || Array.isArray(r)) throw engineFailed(`finding ${index} must be an object`);
     if (typeof r.guardrail !== 'string' || typeof r.path !== 'string' || typeof r.subject !== 'string') {
-      throw engineFailed(`finding ${index} (${shown(r.guardrail)} ${shown(r.path)}) needs a text guardrail, path and subject`);
+      throw engineFailed(`finding ${index} (${valueText(r.guardrail)} ${valueText(r.path)}) needs a text guardrail, path and subject`);
     }
     const own = insteadOf.get(r.guardrail);
     if (own === undefined) throw engineFailed(`a finding names the guardrail ${JSON.stringify(r.guardrail)}, which this run did not plan`);

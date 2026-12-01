@@ -9,9 +9,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test \"test/*.test.mjs\" \"test/*/*.test.mjs\"",
+    "test": "node --test \"test/*/*.test.mjs\"",
     "typecheck": "tsc -p jsconfig.json",
-    "test:workflows": "node --test test/workflows.test.mjs"
+    "test:workflows": "node --test test/cli/workflows.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

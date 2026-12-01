@@ -1,15 +1,31 @@
-import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { engineEnv } from '../cli/engine-util.mjs';
-import { PathError, toPosixPath } from '../core/fingerprint.mjs';
-import { looksSecret, normalizeForSecrets } from './render.mjs';
+import { basename, dirname, join } from 'node:path';
+import { childEnv, isOsError, onInterrupt, run } from '../base/process.mjs';
+import { PathError, toPosixPath } from '../base/fingerprint.mjs';
+import { looksSecret, normalizeForSecrets } from '../base/secrets.mjs';
 
 /** Provider name used in the codex `-c` overrides. */
 export const PROVIDER = 'sq2azure';
 export const KEY_VAR = 'SQ2_AZURE_OPENAI_API_KEY';
 export const ENDPOINT_VAR = 'SQ2_AZURE_OPENAI_ENDPOINT';
+
+/**
+ * Write a file whole: a new file beside it, then a rename, so a link at the place of the file is
+ * replaced and never followed.
+ * @param {string} path
+ * @param {string} body
+ */
+export function writeWhole(path, body) {
+  const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, body, { flag: 'wx' });
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
 
 export class RunError extends Error {
   /** @param {string} message @param {string} instead */
@@ -230,7 +246,7 @@ export function codexArgs(o) {
  * @returns {Record<string, string>}
  */
 export function codexEnv(base, llm) {
-  const env = engineEnv(base);
+  const env = childEnv(base);
   for (const k of Object.keys(env)) if (/^(?:HOME|USERPROFILE|XDG_[A-Z_]+|APPDATA|LOCALAPPDATA)$/i.test(k)) delete env[k];
   env.HOME = llm.home;
   env.USERPROFILE = llm.home;
@@ -324,20 +340,23 @@ export function stripFence(text) {
  * @typedef {(bin: string, args: string[], opts: { cwd: string, env: Record<string, string>, input: string, timeoutMs: number }) => Promise<{ code: number, stdout: string, stderr: string }>} Spawn
  */
 
-/** @type {Spawn} */
-export function spawnCodex(bin, args, opts) {
-  return new Promise((resolve, reject) => {
-    const child = execFile(bin, args, { cwd: opts.cwd, env: opts.env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: opts.timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
-      const e = /** @type {any} */ (err);
-      if (e && e.code === 'ENOENT') {
-        reject(new RunError(`cannot run ${bin}: not found`, 'install the codex CLI (npm i -g @openai/codex) or set SQUARE2_CODEX_BIN'));
-        return;
-      }
-      resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, stdout: typeof stdout === 'string' ? stdout : '', stderr: typeof stderr === 'string' ? stderr : '' });
-    });
-    child.stdin?.on('error', () => {});
-    child.stdin?.end(opts.input);
-  });
+/**
+ * Start the model program through the one process runner, with exactly the given environment and
+ * the prompt on standard input. A program that cannot be started is a RunError; one that the time
+ * limit stopped, a signal ended or whose output passed the limit is a failed attempt (code 1).
+ * @type {Spawn}
+ */
+export async function spawnCodex(bin, args, opts) {
+  /** @type {import('../base/process.mjs').RunResult} */
+  let r;
+  try {
+    r = await run([bin, ...args], { cwd: opts.cwd, env: opts.env, input: opts.input, timeoutMs: opts.timeoutMs, maxBuffer: 256 * 1024 * 1024 });
+  } catch (err) {
+    if (isOsError(err)) throw new RunError(`cannot run ${bin}: ${err.code === 'ENOENT' ? 'not found' : err.code}`, 'install the codex CLI (npm i -g @openai/codex) or set SQUARE2_CODEX_BIN');
+    if (err instanceof Error && /** @type {any} */ (err).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { code: 1, stdout: '', stderr: '' };
+    throw err;
+  }
+  return { code: r.code === null ? 1 : r.code, stdout: r.stdout, stderr: r.stderr };
 }
 
 /**
@@ -375,8 +394,13 @@ export const ANALYSIS_FILES = Object.freeze({ result: 'result.json', resolutions
  * @returns {Promise<Analysis>}
  */
 export async function runReview(o) {
+  for (const call of Array.isArray(o.context.calls) ? o.context.calls : []) callResultFile(typeof call?.id === 'string' ? call.id : JSON.stringify(call?.id ?? null));
   const spawn = o.spawn ?? spawnCodex;
-  const tmp = mkdtempSync(join(tmpdir(), 'square2-run-'));
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'square2-run-')));
+  const guard = onInterrupt(() => {
+    makeWritable(tmp);
+    rmSync(tmp, { recursive: true, force: true });
+  });
   const tree = join(tmp, 'tree');
   const home = join(tmp, 'codex-home');
   mkdirSync(home, { recursive: true });
@@ -389,7 +413,7 @@ export async function runReview(o) {
     const prefix = read(o.context.prompt_prefix_file ?? 'prompt.prefix.md');
     const callPlans = Array.isArray(o.context.calls) ? o.context.calls : [];
     const prompt = callPlans.length > 0 ? '' : prefix + read(o.context.prompt_suffix_file ?? 'prompt.suffix.md');
-    if (callPlans.length === 0) writeFileSync(join(o.contextDir, 'prompt.md'), prompt);
+    if (callPlans.length === 0) writeWhole(join(o.contextDir, 'prompt.md'), prompt);
     // invalid SQ2_LLM_* settings fail here, before any model call
     codexArgs({ model: o.model, endpoint: o.endpoint, tree, outFile: join(tmp, 'check.txt'), env: o.env });
     const env = codexEnv(o.env, { endpoint: o.endpoint, key: o.key, home });
@@ -439,7 +463,7 @@ export async function runReview(o) {
     } else {
       for (const call of callPlans) {
         const text = prefix + read(call.prompt_suffix_file);
-        writeFileSync(join(o.contextDir, `prompt.${call.id}.md`), text);
+        writeWhole(join(o.contextDir, `prompt.${call.id}.md`), text);
         const r = await withFallback(text, call.id);
         attempts.push(...r.tried);
         callUsage.push({ call: call.id, model_used: r.model, attempts: r.tried });
@@ -469,8 +493,7 @@ export async function runReview(o) {
     }
     return { result, results, resolutions, candidates, usage: { model_used: used, attempts, calls: callUsage, usage, allow_same_family: o.allowSameFamily === true } };
   } finally {
-    makeWritable(tmp);
-    rmSync(tmp, { recursive: true, force: true });
+    await guard.finish();
   }
 }
 
@@ -493,12 +516,15 @@ export function writeAnalysis(dir, a) {
   mkdirSync(dir, { recursive: true });
   /** @param {string | null} t */
   const text = (t) => (t === null ? '' : t.endsWith('\n') ? t : `${t}\n`);
-  if (a.results.length === 0) writeFileSync(join(dir, ANALYSIS_FILES.result), text(a.result));
-  for (const r of a.results) writeFileSync(join(dir, callResultFile(r.call)), text(r.result));
-  writeFileSync(join(dir, ANALYSIS_FILES.resolutions), `${JSON.stringify(a.resolutions, null, 2)}\n`);
-  writeFileSync(join(dir, ANALYSIS_FILES.candidates), `${JSON.stringify(a.candidates, null, 2)}\n`);
-  writeFileSync(join(dir, ANALYSIS_FILES.usage), `${JSON.stringify(a.usage, null, 2)}\n`);
+  if (a.results.length === 0) writeWhole(join(dir, ANALYSIS_FILES.result), text(a.result));
+  for (const r of a.results) writeWhole(join(dir, callResultFile(r.call)), text(r.result));
+  writeWhole(join(dir, ANALYSIS_FILES.resolutions), `${JSON.stringify(a.resolutions, null, 2)}\n`);
+  writeWhole(join(dir, ANALYSIS_FILES.candidates), `${JSON.stringify(a.candidates, null, 2)}\n`);
+  writeWhole(join(dir, ANALYSIS_FILES.usage), `${JSON.stringify(a.usage, null, 2)}\n`);
 }
+
+/** The largest file of the analysis directory that is read, in bytes. */
+export const MAX_ANALYSIS_FILE_BYTES = 8_388_608;
 
 /**
  * Read and check the analysis artifact; anything not well-formed is an error.
@@ -514,6 +540,7 @@ export function readAnalysis(dir, context = null) {
   const text = (f) => {
     const p = join(dir, f);
     if (!existsSync(p)) throw new RunError(`analysis artifact lacks ${f}`, 'pass the directory written by `square2 review run`');
+    if (statSync(p).size > MAX_ANALYSIS_FILE_BYTES) throw new RunError(`analysis ${f} is not JSON`, 're-run the analysis step');
     return readFileSync(p, 'utf8');
   };
   /** @param {string} f */

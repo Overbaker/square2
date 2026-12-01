@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { ToolError, formatFinding } from '../../src/base/diagnostics.mjs';
 import { decide, githubAnnotations, guardrailStats, markdownSummary, outputLines, serializeReport } from '../../src/kernel/report.mjs';
 import { baselineOf, exception, guardrail, permute, reportErrors, reportOf, run } from '../support/kernel-fixture.mjs';
+import { classify } from '../../src/kernel/classify.mjs';
+import { TODAY } from '../support/kernel-fixture.mjs';
 
 const VENDOR = 'S2-DEP-VENDOR';
 const OBSERVED = 'S2-NEW-RULE';
@@ -176,4 +178,19 @@ test('a check report has no policy, and the schema refuses one', () => {
   assert.deepEqual(judge.policy, policy);
   assert.deepEqual(reportErrors(judge), []);
   assert.deepEqual(reportErrors({ ...judge, policy: null }), []);
+});
+
+test('guardrailStats has no prototype collisions', () => {
+  const g = [guardrail('toString'), guardrail('S2-A-B')];
+  const c = classify({ findings: [], guardrails: g, baseline: { schema_version: 2, entries: [] }, exceptions: [], today: TODAY, judged: [], planned: [], complete: true });
+  const stats = guardrailStats(c, g, []);
+  assert.deepEqual(Object.keys(stats), ['S2-A-B', 'toString']);
+  assert.deepEqual(stats.toString, { state: 'enforce', hits: 0, new: 0, baselined: 0, excepted: 0, advisory: 0, unknown: false });
+  const p = [guardrail('__proto__'), guardrail('S2-A-B')];
+  const pc = classify({ findings: [], guardrails: p, baseline: { schema_version: 2, entries: [] }, exceptions: [], today: TODAY, judged: [], planned: [], complete: true });
+  const pstats = guardrailStats(pc, p, []);
+  assert.deepEqual(Object.keys(pstats), ['S2-A-B', '__proto__']);
+  assert.ok(Object.hasOwn(pstats, '__proto__'));
+  assert.equal(Object.getPrototypeOf(pstats), Object.prototype);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(pstats, '__proto__')?.value, { state: 'enforce', hits: 0, new: 0, baselined: 0, excepted: 0, advisory: 0, unknown: false });
 });

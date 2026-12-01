@@ -207,7 +207,8 @@ export function failingRun(tool, outcome, calls) {
  * @returns {Error} an error like the one of a program that cannot be started
  */
 export function spawnError(code = 'ENOENT') {
-  return Object.assign(new Error(`spawn ${code}`), { code });
+  const errno = /** @type {Record<string, number>} */ ({ ENOENT: -2, EACCES: -13, EPERM: -1, E2BIG: -7, ENOEXEC: -8 })[code] ?? -1;
+  return Object.assign(new Error(`spawn ${code}`), { code, errno, syscall: 'spawn' });
 }
 
 /**

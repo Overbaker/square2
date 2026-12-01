@@ -7,6 +7,8 @@ import { finalizeFindings } from '../../src/kernel/finding.mjs';
 import { decide } from '../../src/kernel/report.mjs';
 import { MODEL_FILES, readModelTexts } from '../../src/model/load.mjs';
 import { TODAY, approval, baselineOf, exception, guardrail } from '../support/kernel-fixture.mjs';
+import { parseBaseline } from '../../src/model/evidence.mjs';
+import { permute } from '../support/kernel-fixture.mjs';
 
 const RUNS = { numRuns: 300 };
 const IDS = ['S2-R-A', 'S2-R-B'];
@@ -221,5 +223,34 @@ test('baselineText of a random baseline loads without a line through readModelTe
       },
     ),
     RUNS,
+  );
+});
+
+const unicodeText = fc.string({ unit: 'binary', maxLength: 12 }).filter((s) => !/[\u0000-\u001f]/.test(s.replace(/\s+/gu, ' ')));
+const rawFinding = fc.record({
+  guardrail: fc.constantFrom('S2-A-B', 'S2-C-D', 'X-1'),
+  path: fc.constantFrom('a.ts', 'dir/ü.py', 'z/日本.mjs'),
+  subject: fc.oneof(fc.constantFrom('pg', 'pg', 'ws'), unicodeText),
+  line: fc.integer({ min: 1, max: 50 }),
+});
+const ROUND_TRIP_G = ['S2-A-B', 'S2-C-D', 'X-1'].map((id) => guardrail(id));
+
+test('parseBaseline of baselineText gives the baseline back, and the text is canonical', () => {
+  fc.assert(
+    fc.property(fc.array(rawFinding, { maxLength: 25 }), fc.array(fc.nat(), { maxLength: 25 }), (raws, order) => {
+      const b = baselineOf(finalizeFindings(raws, ROUND_TRIP_G));
+      const text = baselineText(b);
+      const parsed = parseBaseline(text);
+      assert.deepEqual(parsed.problems, []);
+      assert.deepEqual(parsed.baseline, b);
+      assert.equal(baselineText(parsed.baseline), text);
+
+      const shuffled = baselineText(baselineOf(finalizeFindings(permute(raws, order), ROUND_TRIP_G)));
+      assert.equal(shuffled, text);
+
+      const split = b.entries.flatMap((e) => Array.from({ length: e.count }, () => ({ ...e, count: 1 })));
+      assert.equal(baselineText({ schema_version: 2, entries: permute(split, order) }), text);
+    }),
+    { numRuns: 250 },
   );
 });

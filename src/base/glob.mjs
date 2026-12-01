@@ -432,6 +432,7 @@ export function globProblem(glob) {
   if (key.startsWith('/') || /^[A-Za-z]:/.test(key)) return 'is absolute';
   if (key.includes('\\')) return 'uses a backslash';
   if (key.split('/').some((s) => s === '..')) return 'leaves the repository (..)';
+  if (key.split('/').some((s) => s === '.')) return 'has a . segment, which no path holds';
   const compiled = compile(key);
   return typeof compiled === 'string' ? compiled : null;
 }

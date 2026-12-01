@@ -1,27 +1,42 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { canonicalDocument, canonicalStringify } from '../core/canonical-json.mjs';
-import { sha256Hex } from '../core/fingerprint.mjs';
-import { formatDiagnostic } from '../core/violation.mjs';
-import { GitError } from '../git/exec.mjs';
+import { canonicalDocument, canonicalStringify } from '../base/canonical-json.mjs';
+import { ToolError, escapeLine, formatDiagnostic } from '../base/diagnostics.mjs';
+import { PathError, sha256Hex, toPosixPath } from '../base/fingerprint.mjs';
+import { GitError, runGit } from '../base/git.mjs';
+import { isOsError, onInterrupt } from '../base/process.mjs';
+import { looksSecret } from '../base/secrets.mjs';
 import { checkBudget, budgetConfig } from '../issues/budget.mjs';
-import { contextEscapes, publishEscapes } from '../issues/escape.mjs';
 import { GitHubError } from '../issues/github.mjs';
 import { CANDIDATE_LABEL, LABEL, REVIEW_LABEL, TEST_LABEL, gateKey, parseKey, publish, reviewItems } from '../issues/publish.mjs';
 import { StateIssue, advanceState } from '../issues/state.mjs';
-import { evaluateCandidate, parseCandidate, replayVia } from '../review/candidate.mjs';
+import { withoutPaths } from '../judge/index.mjs';
+import { CANDIDATE_STATE, evaluateCandidate, validateCandidate } from '../learn/candidate.mjs';
+import { MAX_CANDIDATE_BYTES, MAX_FIXTURES_BYTES, MAX_FIXTURE_BYTES } from '../learn/replay.mjs';
+import { STATES } from '../model/guardrails.mjs';
 import { familyOf } from '../review/family.mjs';
 import { inputId } from '../review/input-id.mjs';
 import { DEFAULT_MAX_FINDINGS, MAX_QUESTIONS } from '../review/validate.mjs';
-import { runGit } from '../git/exec.mjs';
-import { PrepareError, reviewConfig } from '../review/prepare.mjs';
-import { estimateCost, parseTarget, renderCandidateComment, renderOverflow, renderStepSummary } from '../review/render.mjs';
+import { PrepareError, REVIEW_FILE, reviewConfig } from '../review/prepare.mjs';
+import { MAX_BODY, estimateCost, parseTarget, renderCandidateComment, renderCandidateNote, renderStepSummary } from '../review/render.mjs';
 import { resolutionActions } from '../review/resolution.mjs';
-import { RunError, readAnalysis, runReview, writeAnalysis } from '../review/run.mjs';
-import { CommandError, apiGitOps, configuredBranch, github, openRepo, parse, printResult, publishSettings, readJson, stepSummary } from './publish-cmd.mjs';
+import { RunError, readAnalysis, runReview, writeAnalysis, writeWhole } from '../review/run.mjs';
+import { CommandError, apiGitOps, github, modelOf, printResult, publishSettings, readJson, shownPath, stepSummary, text } from './publish-cmd.mjs';
 
 /** @typedef {import('./publish-cmd.mjs').Io} Io */
 /** @typedef {import('./publish-cmd.mjs').GitOps} GitOps */
+/** @typedef {import('./publish-cmd.mjs').Invocation} Invocation */
+
+/** The options of each subcommand of `review`. */
+export const REVIEW_OPTIONS = /** @type {Readonly<Record<'prepare' | 'run' | 'validate' | 'publish' | 'guard-env', import('./publish-cmd.mjs').OptionTypes>>} */ (Object.freeze({
+  prepare: { branch: { type: 'string' }, out: { type: 'string' }, pr: { type: 'string' }, base: { type: 'string' }, head: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, repo: { type: 'string' } },
+  run: { context: { type: 'string' }, out: { type: 'string' }, model: { type: 'string' }, 'fallback-model': { type: 'string' }, 'allow-same-family': { type: 'boolean' } },
+  validate: { context: { type: 'string' }, analysis: { type: 'string' }, out: { type: 'string' }, 'allow-same-family': { type: 'boolean' } },
+  publish: { context: { type: 'string' }, analysis: { type: 'string' }, 'allow-same-family': { type: 'boolean' }, branch: { type: 'string' }, test: { type: 'boolean' }, nonce: { type: 'string' }, repo: { type: 'string' } },
+  'guard-env': {},
+}));
 
 export const CREDENTIAL_VARS = Object.freeze(['GITHUB_TOKEN', 'GH_TOKEN', 'ACTIONS_RUNTIME_TOKEN']);
 
@@ -36,11 +51,12 @@ export function credentialsInEnv(env) {
 
 /**
  * @param {string} rel module path relative to this file
+ * @param {() => Promise<any>} get the import of that module
  * @returns {Promise<any>}
  */
-async function load(rel) {
+async function load(rel, get) {
   try {
-    return await import(new URL(rel, import.meta.url).href);
+    return await get();
   } catch (e) {
     throw new CommandError(formatDiagnostic('S2-REVIEW', `cannot load ${rel.replace(/^\.\.\//, 'src/')}: ${e instanceof Error ? e.message.split('\n')[0] : 'error'}`, 'install a complete square² (re-run `square2 vendor`)'));
   }
@@ -49,12 +65,12 @@ async function load(rel) {
 /** @type {Required<import('./publish-cmd.mjs').ReviewImpl>} */
 const DEFAULT_REVIEW = {
   async prepare(opts) {
-    const mod = await load('../review/prepare.mjs');
+    const mod = await load('../review/prepare.mjs', () => import('../review/prepare.mjs'));
     return mod.prepare(opts);
   },
   async validate(opts) {
-    const v = await load('../review/validate.mjs');
-    const cl = await load('../git/changed-lines.mjs');
+    const v = await load('../review/validate.mjs', () => import('../review/validate.mjs'));
+    const cl = await load('../review/changed-lines.mjs', () => import('../review/changed-lines.mjs'));
     const context = /** @type {any} */ (opts.context);
     const commitLines = context?.commit_lines && typeof context.commit_lines === 'object'
       ? new Map(Object.entries(context.commit_lines).map(([sha, lines]) => [sha, cl.changedLinesFromJSON(/** @type {any} */ (lines))]))
@@ -86,7 +102,7 @@ export function contextPaths(p) {
 export async function reviewTargets(gh) {
   /** @type {import('../review/resolution.mjs').OpenFinding[]} */
   const open = [];
-  /** @type {import('../review/candidate.mjs').ConfirmedFinding[]} */
+  /** @type {import('../review/prompt.mjs').ConfirmedFinding[]} */
   const confirmed = [];
   /** @type {{ issue: number, reason: string }[]} mechanizable confirmed issues without a born_from: no candidate */
   const unborn = [];
@@ -106,18 +122,14 @@ export async function reviewTargets(gh) {
 }
 
 /**
- * Price table from config `review_price: {input, cached, output, currency}` (per million tokens).
- * @param {Record<string, unknown>} raw
+ * Price table from `price: {input, cached, output, currency}` of review.json (per million tokens).
+ * @param {Record<string, any> | null} review
  * @returns {{ input: number, cached: number, output: number, currency: string } | null}
  */
-function priceTable(raw) {
-  const p = /** @type {any} */ (raw.review_price);
-  if (!p || typeof p !== 'object') return null;
-  /** @param {unknown} x the YAML subset has no floats, so `0.5` arrives as text */
-  const num = (x) => (typeof x === 'number' ? x : typeof x === 'string' && /^\d+(?:\.\d+)?$/.test(x.trim()) ? Number(x) : NaN);
-  const [input, cached, output] = [num(p.input), num(p.cached), num(p.output)];
-  if (![input, cached, output].every(Number.isFinite)) return null;
-  return { input, cached, output, currency: typeof p.currency === 'string' ? p.currency : 'USD' };
+export function priceTable(review) {
+  const p = review?.price;
+  if (!p) return null;
+  return { input: p.input, cached: p.cached, output: p.output, currency: typeof p.currency === 'string' ? p.currency : 'USD' };
 }
 
 /**
@@ -145,34 +157,13 @@ export function modelProblem(context, model, allowSameFamily) {
   return `model ${model} is ${fam ? `in family ${fam}` : 'of unknown family'}, not the selected reviewer family ${context.reviewer.family}`;
 }
 
-export const RUN_USAGE = `Usage: square2 review run [--context <dir>] [--out <dir>] [--model <deployment>] [--fallback-model <deployment>] [--allow-same-family]
-
-The analysis step. Extracts the tree archive of the review context read-only
-into a temporary directory and runs \`codex exec\` there (read-only sandbox,
---ignore-user-config, --ignore-rules, --ephemeral, a fresh CODEX_HOME)
-against the Azure OpenAI Responses endpoint (SQ2_AZURE_OPENAI_ENDPOINT, key in
-SQ2_AZURE_OPENAI_API_KEY). Retries once with the fallback model. Writes the
-analysis artifact: result.json, resolutions.json, candidates.json, usage.json.
-A heavy range (context with calls) runs one call per group in order, each
-with its own fallback, and writes result.<call>.json per call instead of
-result.json; usage is summed.
-Refuses to run with GitHub credentials in the environment, and refuses a
-model outside the selected reviewer's family unless --allow-same-family.
-
-  --context <dir>          context directory from \`square2 review prepare\` (default square2-review)
-  --out <dir>              analysis directory (default square2-analysis)
-  --model <deployment>     default: SQ2_REVIEW_MODEL, else the reviewer in the context
-  --fallback-model <name>  default: SQ2_REVIEW_FALLBACK_MODEL
-  codex binary: SQUARE2_CODEX_BIN, else \`codex\` on PATH
-`;
-
 /**
  * @param {string} path
  * @param {unknown} doc
  */
 function writeJson(path, doc) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, canonicalDocument(doc));
+  writeWhole(path, canonicalDocument(doc));
 }
 
 /**
@@ -183,7 +174,7 @@ function writeJson(path, doc) {
  * configured reviewers and the publish step's own `--allow-same-family`.
  * Each published finding's commit is `git blame` of its line (this step has
  * the checkout); when blame fails the finding has no born_from.
- * @param {{ context: any, analysis: import('../review/run.mjs').Analysis, validate: (o: Record<string, unknown>) => Promise<any>, repo: import('./load.mjs').Repo, allowSameFamily?: boolean, reviewers?: { family: string, model: string }[] }} a
+ * @param {{ context: any, analysis: import('../review/run.mjs').Analysis, validate: (o: Record<string, unknown>) => Promise<any>, root: string, allowSameFamily?: boolean, reviewers?: { family: string, model: string }[] }} a
  */
 async function rederive(a) {
   const { context, analysis } = a;
@@ -206,7 +197,7 @@ async function rederive(a) {
     if (refusal) return { ok: false, errors: [refusal] };
     const family = modelFamily(model, reviewers) ?? context.reviewer.family;
     id = inputId({ ...context.range, policy_digest: context.policy_digest, reviewer_family: family, model });
-    res = await a.validate({ repoRoot: a.repo.root, dir: a.repo.dir, config: a.repo.config, context, output: analysis.result });
+    res = await a.validate({ repoRoot: a.root, context, output: analysis.result });
     if (!res || res.ok !== true) return { ok: false, errors: Array.isArray(res?.errors) ? res.errors.map(String) : ['validation failed'] };
     for (const k of ['published', 'demoted', 'questions', 'suggestions']) if (!Array.isArray(res[k])) res[k] = [];
     res.notes = [];
@@ -232,7 +223,7 @@ async function rederive(a) {
   const published = [];
   for (const f of res.published) {
     const rev = calls.length > 0 ? f.commit : context.range.to_sha;
-    const born = f.side === 'LEFT' ? (calls.length > 0 ? f.commit ?? null : null) : await blameCommit(a.repo.root, rev, f.path, f.line);
+    const born = f.side === 'LEFT' ? (calls.length > 0 ? f.commit ?? null : null) : await blameCommit(a.root, rev, f.path, f.line);
     published.push({ ...f, commit: born ?? f.commit ?? context.range.to_sha, born_from: born });
   }
   res.published = published;
@@ -271,7 +262,7 @@ export async function blameCommit(root, rev, path, line) {
  * MAX_QUESTIONS questions. The run's input_id is the hash of the sorted
  * per-call input_ids, each binding the range, policy digest, family, the
  * model that answered and the group.
- * @param {{ context: any, analysis: import('../review/run.mjs').Analysis, validate: (o: Record<string, unknown>) => Promise<any>, repo: import('./load.mjs').Repo, calls: any[], reviewers?: { family: string, model: string }[], allowSameFamily?: boolean }} a
+ * @param {{ context: any, analysis: import('../review/run.mjs').Analysis, validate: (o: Record<string, unknown>) => Promise<any>, root: string, calls: any[], reviewers?: { family: string, model: string }[], allowSameFamily?: boolean }} a
  * @returns {Promise<{ ok: true, res: any, id: string, model: string } | { ok: false, errors: string[] }>}
  */
 export async function mergeCalls(a) {
@@ -318,7 +309,7 @@ export async function mergeCalls(a) {
       commit_lines: call.changed_lines ?? {},
       call_commits: Array.isArray(call.commits) ? call.commits : Object.keys(call.changed_lines ?? {}),
     };
-    const r = await a.validate({ repoRoot: a.repo.root, dir: a.repo.dir, config: a.repo.config, context: view, output });
+    const r = await a.validate({ repoRoot: a.root, context: view, output });
     if (!r || r.ok !== true) return { ok: false, errors: (Array.isArray(r?.errors) ? r.errors.map(String) : ['validation failed']).map((/** @type {string} */ e) => `call ${call.id} (group ${call.group}): ${e}`) };
     language ??= r.language;
     groups.push(...(Array.isArray(r.groups) ? r.groups.filter((/** @type {any} */ g) => g && g.id === call.group) : []));
@@ -350,17 +341,171 @@ export async function mergeCalls(a) {
 export const MAX_CANDIDATE_REPLAYS = 3;
 
 /**
- * Candidates: only well-formed `pattern` rules for a confirmed issue the
- * context named, deduplicated by pattern and scope, at most
- * MAX_CANDIDATE_REPLAYS replayed (checkout with history). Every candidate
- * not posted is counted under its reason.
- * @param {{ context: any, analysis: import('../review/run.mjs').Analysis, repo: import('./load.mjs').Repo, replay?: import('../review/candidate.mjs').Replay }} a
+ * The answer of the model for one candidate: `{"guardrail": {...}, "fixtures": {"bad": [...],
+ * "good": [...]}, "rationale": "..."}`, with every fixture path made safe; null when it has not
+ * that shape or holds a text that looks like a secret.
+ * @param {unknown} answer the answer, as JSON text
+ * @returns {{ guardrail: Record<string, any>, fixtures: { bad: { path: string, content: string }[], good: { path: string, content: string }[] }, rationale: string } | null}
+ */
+export function parseCandidateAnswer(answer) {
+  let doc;
+  try {
+    doc = typeof answer === 'string' ? JSON.parse(answer) : answer;
+  } catch {
+    return null;
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
+  const g = doc.guardrail;
+  if (!g || typeof g !== 'object' || Array.isArray(g)) return null;
+  if (!doc.fixtures || typeof doc.fixtures !== 'object') return null;
+  const lists = [doc.fixtures.bad, doc.fixtures.good ?? []];
+  if (!lists.every(Array.isArray) || lists.reduce((n, l) => n + l.length, 0) > MAX_CANDIDATE_FILES) return null;
+  /** @param {unknown} list @returns {{ path: string, content: string }[] | null} */
+  const files = (list) => {
+    if (!Array.isArray(list)) return null;
+    /** @type {{ path: string, content: string }[]} */
+    const out = [];
+    for (const f of list) {
+      if (!f || typeof f !== 'object' || typeof f.path !== 'string' || typeof f.content !== 'string') return null;
+      if (UNSAFE_PATH_CHARACTER.test(f.path)) return null;
+      try {
+        out.push({ path: toPosixPath(f.path), content: f.content });
+      } catch (err) {
+        if (err instanceof PathError) return null;
+        throw err;
+      }
+    }
+    return out;
+  };
+  const bad = files(doc.fixtures.bad);
+  const good = files(doc.fixtures.good ?? []);
+  if (bad === null || good === null || !writableTree(bad) || !writableTree(good)) return null;
+  if (Buffer.byteLength(recordText(g)) > MAX_CANDIDATE_BYTES) return null;
+  const sizes = [...bad, ...good].map((f) => Buffer.byteLength(f.content));
+  if (sizes.some((n) => n > MAX_FIXTURE_BYTES) || sizes.reduce((a, b) => a + b, 0) > MAX_FIXTURES_BYTES) return null;
+  const rationale = typeof doc.rationale === 'string' ? doc.rationale : '';
+  if ([rationale, ...bad.flatMap((f) => [f.path, f.content]), ...good.flatMap((f) => [f.path, f.content])].some(looksSecret)) return null;
+  return { guardrail: g, fixtures: { bad, good }, rationale };
+}
+
+/** The longest name of one part of a fixture path, in bytes. */
+export const MAX_NAME_BYTES = 255;
+
+/** The most fixture files of a candidate, in both trees together. */
+export const MAX_CANDIDATE_FILES = 64;
+
+/** Characters that no fixture path may hold: DEL, the C1 controls, the line and paragraph separators, zero-width and direction characters. */
+const UNSAFE_PATH_CHARACTER = /[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
+
+/**
+ * @param {{ path: string }[]} tree
+ * @returns {boolean} whether the tree holds a file and its files can all be written on any file
+ * system: compared without case and in the composed form, no path is another or a directory of
+ * another; no part is `.git` in any case or longer than MAX_NAME_BYTES. Linear in the paths.
+ */
+function writableTree(tree) {
+  if (tree.length === 0) return false;
+  /** @type {Set<string>} */
+  const files = new Set();
+  /** @type {Set<string>} */
+  const dirs = new Set();
+  for (const f of tree) {
+    const parts = f.path.normalize('NFC').toLowerCase().split('/');
+    if (parts.some((part) => part === '.git' || Buffer.byteLength(part) > MAX_NAME_BYTES)) return false;
+    const key = parts.join('/');
+    if (files.has(key) || dirs.has(key)) return false;
+    files.add(key);
+    for (let i = 1; i < parts.length; i++) {
+      const dir = parts.slice(0, i).join('/');
+      if (files.has(dir)) return false;
+      dirs.add(dir);
+    }
+  }
+  return true;
+}
+
+/**
+ * @param {unknown} guardrail
+ * @returns {string} the text of the candidate file
+ */
+function recordText(guardrail) {
+  return `${JSON.stringify(guardrail, null, 2)}\n`;
+}
+
+/**
+ * The reason a candidate that validateCandidate refused is dropped: its message when the
+ * candidate is in a known state other than proposed (no text of the model), else `invalid candidate`.
+ * @param {Record<string, any>} guardrail
+ * @param {string[]} problems
+ * @returns {string}
+ */
+function refusal(guardrail, problems) {
+  const state = guardrail.state;
+  return state !== CANDIDATE_STATE && typeof state === 'string' && /** @type {readonly string[]} */ (STATES).includes(state) ? /** @type {string} */ (problems[0]) : 'invalid candidate';
+}
+
+/**
+ * Write the record and the fixture trees of a candidate into a new directory outside the
+ * repository: `candidate.json`, `fixtures/bad/...` and `fixtures/good/...`.
+ * @param {{ guardrail: Record<string, any>, fixtures: { bad: { path: string, content: string }[], good: { path: string, content: string }[] } }} c
+ * @param {string} dir
+ * @returns {{ file: string, fixtures: string }}
+ */
+function writeCandidate(c, dir) {
+  const file = join(dir, 'candidate.json');
+  writeFileSync(file, recordText(c.guardrail));
+  const fixtures = join(dir, 'fixtures');
+  for (const side of /** @type {const} */ (['bad', 'good'])) {
+    mkdirSync(join(fixtures, side), { recursive: true });
+    for (const f of c.fixtures[side]) {
+      const target = join(fixtures, side, ...f.path.split('/'));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, f.content);
+    }
+  }
+  return { file, fixtures };
+}
+
+/**
+ * The length of the comment that publishing posts for a candidate: its two markers (with a run
+ * id of 64 hex digits) and the candidate note around the body.
+ * @param {string} id
+ * @param {string} body
+ * @param {'en' | 'zh' | undefined} language
+ * @returns {number}
+ */
+function candidateCommentLength(id, body, language) {
+  return `<!-- square2:candidate:${id} -->\n<!-- square2:candidate-run:${'0'.repeat(64)} -->\n${renderCandidateNote(id, body, language)}`.length;
+}
+
+/**
+ * The longest comment that publishing could post for a candidate, known before its replay: the
+ * replay names the commit that brought the defect, and the body and the note may be rendered in
+ * either language.
+ * @param {{ id: string }} guardrail
+ * @param {{ bad: { path: string, content: string }[], good: { path: string, content: string }[] }} fixtures
+ * @param {number} issue
+ * @param {string} commit
+ * @returns {number}
+ */
+function longestCandidateComment(guardrail, fixtures, issue, commit) {
+  const languages = /** @type {const} */ (['en', 'zh']);
+  return Math.max(...languages.flatMap((body) => languages.map((note) => candidateCommentLength(guardrail.id, renderCandidateComment({ candidate: { guardrail, fixtures }, report: { commit: { sha: commit } }, issue, language: body }), note))));
+}
+
+/**
+ * Candidates: one JSON guardrail record in state proposed with its fixtures, for a confirmed issue
+ * the context named; only of the engine `pattern`, deduplicated by pattern and scope, at most
+ * MAX_CANDIDATE_REPLAYS replayed (checkout with history) through evaluateCandidate of the learn
+ * layer with the commit that brought the defect. The record and its fixtures are written into a
+ * temporary directory outside the repository, which goes on every path. A candidate is posted only
+ * when the outcome says so; every other one is counted under its reason.
+ * @param {{ context: any, analysis: import('../review/run.mjs').Analysis, root: string, model: import('../model/load.mjs').Model, replay?: import('../learn/replay.mjs').replay, run?: import('../base/process.mjs').Run, today?: string }} a
  * @returns {Promise<{ posted: { key: string, rule_id: string, body: string, fires_born_from: boolean, fires_parent: boolean }[], dropped: Record<string, number> }>}
  */
 export async function candidatesFrom(a) {
   const targets = new Map((Array.isArray(a.context.candidate_prompts) ? a.context.candidate_prompts : []).map((/** @type {any} */ cp) => [cp.issue.number, cp.issue]));
-  const ids = a.repo.catalogue.rules.map((r) => r.id);
-  const replay = a.replay ?? replayVia({ repoRoot: a.repo.root, dir: a.repo.dir, config: a.repo.config });
+  const ids = a.model.guardrails.map((g) => g.id);
   /** @type {{ key: string, rule_id: string, body: string, fires_born_from: boolean, fires_parent: boolean }[]} */
   const posted = [];
   /** @type {Record<string, number>} */
@@ -383,125 +528,118 @@ export async function candidatesFrom(a) {
       drop('born_from unknown (blame failed)');
       continue;
     }
-    const parsed = parseCandidate(c.answer, { bornFrom: issue.born_from, existingIds: ids });
-    if (!parsed.ok) {
+    const parsed = parseCandidateAnswer(c.answer);
+    if (parsed === null) {
       drop('invalid candidate');
       continue;
     }
-    if (parsed.candidate.rule.engine !== 'pattern') {
+    const valid = validateCandidate(parsed.guardrail, { existingIds: ids, commit: issue.born_from });
+    if (!valid.ok) {
+      drop(refusal(parsed.guardrail, valid.problems));
+      continue;
+    }
+    const check = /** @type {Record<string, any>} */ (valid.guardrail.check ?? {});
+    if (valid.guardrail.kind !== 'engine' || check.engine !== 'pattern') {
       drop('not a pattern rule');
       continue;
     }
-    const opts = /** @type {any} */ (parsed.candidate.rule.options ?? {});
-    const dedupe = canonicalStringify([opts.pattern ?? null, opts.flags ?? null, opts.require_absent ?? null, [...parsed.candidate.rule.scope].sort()]);
-    if (seen.has(dedupe)) {
-      drop('duplicate pattern and scope');
+    if (longestCandidateComment(valid.guardrail, parsed.fixtures, issue.number, issue.born_from) > MAX_BODY) {
+      drop('invalid candidate');
       continue;
     }
-    seen.add(dedupe);
-    if (replays >= MAX_CANDIDATE_REPLAYS) {
-      drop('replay limit reached');
+    const opts = /** @type {any} */ (check.options ?? {});
+    const dedupe = canonicalStringify([opts.pattern ?? null, opts.flags ?? null, opts.require_absent ?? null, [...(valid.guardrail.scope ?? [])].sort()]);
+    const dir = mkdtempSync(join(tmpdir(), 'square2-candidate-'));
+    const guard = onInterrupt(() => rmSync(dir, { recursive: true, force: true }));
+    /** @type {string[]} */
+    const notices = [];
+    /** @type {import('../learn/candidate.mjs').CandidateOutcome | null} */
+    let outcome = null;
+    /** @type {string | null} */
+    let failed = null;
+    /** @type {string | null} */
+    let skipped = null;
+    try {
+      /** @type {{ file: string, fixtures: string } | null} */
+      let written = null;
+      try {
+        written = writeCandidate(parsed, dir);
+      } catch (err) {
+        if (!isOsError(err)) throw err;
+      }
+      if (written === null) skipped = 'invalid candidate';
+      else if (seen.has(dedupe)) skipped = 'duplicate pattern and scope';
+      else if (replays >= MAX_CANDIDATE_REPLAYS) {
+        seen.add(dedupe);
+        skipped = 'replay limit reached';
+      } else {
+        seen.add(dedupe);
+        replays++;
+        outcome = await evaluateCandidate({
+          root: a.root,
+          candidate: written.file,
+          fixtures: written.fixtures,
+          commit: issue.born_from,
+          notice: (line) => notices.push(line),
+          ...(a.replay ? { replay: a.replay } : {}),
+          ...(a.run ? { run: a.run } : {}),
+          ...(a.today ? { today: a.today } : {}),
+        });
+      }
+    } catch (err) {
+      if (!(err instanceof ToolError)) throw err;
+      failed = err.line;
+    } finally {
+      await guard.finish();
+    }
+    if (skipped !== null) {
+      drop(skipped);
       continue;
     }
-    replays++;
-    const verdict = await evaluateCandidate(parsed.candidate, replay);
-    if (!verdict.post || !verdict.report) {
-      drop(verdict.reason.includes('S2-PATTERN-TIMEOUT') ? 'pattern timeout' : verdict.reason.startsWith('replay failed') ? 'replay failed' : verdict.reason);
+    if (outcome !== null && outcome.post) {
+      const report = /** @type {NonNullable<(typeof outcome.replays)[number]['result']>} */ (outcome.replays[0]?.result).report;
+      const body = renderCandidateComment({ candidate: { guardrail: valid.guardrail, fixtures: parsed.fixtures }, report, issue: issue.number, language: a.context.language });
+      if (candidateCommentLength(valid.guardrail.id, body, a.context.language) > MAX_BODY) {
+        drop('invalid candidate');
+        continue;
+      }
+      posted.push({ key: issue.key, rule_id: valid.guardrail.id, body, fires_born_from: true, fires_parent: false });
       continue;
     }
-    posted.push({ key: issue.key, rule_id: parsed.candidate.rule.id, body: renderCandidateComment({ candidate: parsed.candidate, report: verdict.report, issue: issue.number, language: a.context.language }), fires_born_from: true, fires_parent: false });
+    const said = [...notices, ...(outcome?.lines ?? []), ...(outcome?.replays ?? []).map((r) => r.error ?? ''), failed ?? ''];
+    if (said.some((l) => l.includes('S2-PATTERN-TIMEOUT'))) drop('pattern timeout');
+    else if (failed !== null || outcome === null || outcome.reason === 'replay failed') drop('replay failed');
+    else drop(outcome.reason);
   }
   return { posted, dropped };
 }
 
 /**
- * The trailer keys escape records may show: the configured author, change-id and provenance trailers.
- * @param {Record<string, unknown>} raw
- * @returns {string[]}
- */
-export function reviewTrailers(raw) {
-  const c = reviewConfig(raw).config;
-  return [...(c.author_trailers ?? []), ...(c.change_id_trailers ?? []), ...(c.provenance_trailers ?? [])];
-}
-
-/**
- * Escape records are experimental: only with `escapes.enabled: true`.
- * @param {Record<string, unknown>} raw
- * @returns {boolean}
- */
-export function escapesEnabled(raw) {
-  return reviewConfig(raw).config.escapes_enabled === true;
-}
-
-/**
  * The nonce of a test publication: --nonce, else the workflow run id, else the time.
- * @param {Record<string, any>} values
+ * @param {Invocation['values']} values
  * @param {Io} io
  * @returns {string}
  */
 function testNonce(values, io) {
-  return typeof values.nonce === 'string' && values.nonce !== '' ? values.nonce : io.env.GITHUB_RUN_ID ?? `${(io.now ?? new Date()).getTime()}`;
+  const given = text(values, 'nonce');
+  return given !== undefined && given !== '' ? given : io.env.GITHUB_RUN_ID ?? `${(io.now ?? new Date()).getTime()}`;
 }
 
 /**
- * Escapes of a range prepare skipped for the input budget: still published
- * (configured branch only, head still containing the range), with the
- * overflow note on the state issue. Null when not applicable.
- * @param {{ context: any, repo: any, io: Io, values: Record<string, any> }} a
- */
-async function skippedEscapes(a) {
-  const { context, repo, io, values } = a;
-  const range = context.range;
-  if (!range || typeof range.branch_or_pr !== 'string' || !range.branch_or_pr.startsWith('branch:') || context.explicit_range === true) return null;
-  const escapes = contextEscapes(context, reviewTrailers(repo.config.raw));
-  if (escapes.length === 0) return null;
-  const gh = github(io, values);
-  const settings = publishSettings(repo.config.raw);
-  const wanted = await configuredBranch(gh, settings.branch);
-  const branch = typeof context.branch === 'string' && context.branch !== '' ? context.branch : values.branch ?? wanted;
-  if (branch !== wanted) return null;
-  const git = io.gitOps ?? apiGitOps(gh);
-  const toSha = String(range.to_sha ?? '').replace(/[^0-9a-f]/g, '');
-  const head = await git.liveHead(repo.root, branch);
-  if (head === null || !(await git.isAncestor(repo.root, toSha, head))) return null;
-  const inputId = `skip-${toSha}`;
-  const esc = await publishEscapes({ gh, escapes, inputId, cap: settings.cap, trailers: reviewTrailers(repo.config.raw), language: settings.language === 'zh' ? 'zh' : 'en' });
-  if (esc.overflow.length > 0) await new StateIssue(gh).commentOnce(`<!-- square2:overflow:${inputId} -->`, renderOverflow({ inputId, overflow: esc.overflow, cap: settings.cap, remaining: Math.max(0, settings.cap - esc.escapesCounted), language: settings.language === 'zh' ? 'zh' : 'en' }));
-  return esc;
-}
-
-/**
- * `square2 review prepare|run|validate|publish|guard-env`
- * @param {string[]} argv
- * @param {Io} io
+ * `square2 review prepare|run|validate|publish|guard-env`, after the command table read the
+ * arguments and checked the vendored copy; every subcommand but run and guard-env gets the model.
+ * @param {'prepare' | 'run' | 'validate' | 'publish' | 'guard-env'} sub
+ * @param {Invocation} inv
  * @returns {Promise<0 | 1 | 2>}
  */
-export async function reviewCommand(argv, io) {
+export async function reviewCommand(sub, inv) {
+  const { io, values } = inv;
+  const roots = [inv.root, io.cwd];
   /** @param {string[]} lines */
   const out = (lines) => { for (const l of lines) io.stdout(l + '\n'); };
   /** @param {string[]} lines */
   const err = (lines) => { for (const l of lines) io.stderr(l + '\n'); };
   try {
-    const { values, positionals } = parse(argv, {
-      out: { type: 'string' },
-      context: { type: 'string' },
-      analysis: { type: 'string' },
-      model: { type: 'string' },
-      'fallback-model': { type: 'string' },
-      'allow-same-family': { type: 'boolean' },
-      test: { type: 'boolean' },
-      pr: { type: 'string' },
-      base: { type: 'string' },
-      head: { type: 'string' },
-      from: { type: 'string' },
-      to: { type: 'string' },
-      nonce: { type: 'string' },
-    });
-    const sub = positionals[1];
-    if (sub === 'run' && values.help) {
-      io.stdout(RUN_USAGE);
-      return 0;
-    }
     if (sub === 'guard-env' || sub === 'run') {
       const found = credentialsInEnv(io.env);
       if (found.length > 0) {
@@ -514,13 +652,27 @@ export async function reviewCommand(argv, io) {
       }
       return await runCommand(values, io, out);
     }
-    if (sub !== 'prepare' && sub !== 'validate' && sub !== 'publish') {
-      throw new CommandError(formatDiagnostic('S2-USAGE', 'usage: square2 review prepare|run|validate|publish|guard-env', 'run `square2 --help`'));
-    }
-    const repo = await openRepo(values, io);
+    const model = modelOf(inv);
+    const root = inv.root;
     const impl = { ...DEFAULT_REVIEW, ...(io.review ?? {}) };
 
     if (sub === 'prepare') {
+      const pr = text(values, 'pr');
+      const from = text(values, 'from');
+      const to = text(values, 'to');
+      /** @type {{ number: number, base: string, head: string } | undefined} */
+      let prRange;
+      const base = text(values, 'base');
+      const head = text(values, 'head');
+      if (pr === undefined && (base !== undefined || head !== undefined)) throw new CommandError(formatDiagnostic('S2-USAGE', `${base !== undefined ? '--base' : '--head'} belongs to --pr`, 'pass --pr <n> with --base <sha> and --head <sha>, or leave them out'));
+      if (pr !== undefined) {
+        if (!/^\d+$/.test(pr) || !base || !head) throw new CommandError(formatDiagnostic('S2-USAGE', '--pr needs a number plus --base <sha> and --head <sha>', 'pass the pull request number, its base and head commits'));
+        prRange = { number: Number(pr), base, head };
+      }
+      if (from !== undefined && to === undefined) throw new CommandError(formatDiagnostic('S2-USAGE', '--from needs --to', 'pass both ends of the range'));
+      if (prRange && (from !== undefined || to !== undefined)) throw new CommandError(formatDiagnostic('S2-USAGE', '--pr cannot be combined with --from/--to', 'review either a pull request or an explicit range'));
+      const settingErrors = reviewConfig(model.review).errors;
+      if (settingErrors.length > 0) throw new PrepareError(`review config: ${settingErrors.join('; ')}`);
       let lastReviewedSha = null;
       /** @type {Awaited<ReturnType<typeof reviewTargets>>} */
       let targets = { open: [], confirmed: [], unborn: [] };
@@ -528,53 +680,38 @@ export async function reviewCommand(argv, io) {
         const gh = github(io, values);
         lastReviewedSha = (await new StateIssue(gh).read()).last_reviewed_sha;
         targets = await reviewTargets(gh);
-      } else if (values.to === undefined && values.pr === undefined) err(['note: GITHUB_TOKEN not set; no state issue read, the range starts 24 hours back']);
+      } else if (to === undefined && pr === undefined) err(['note: GITHUB_TOKEN not set; no state issue read, the range starts 24 hours back']);
       else err(['note: GITHUB_TOKEN not set; no open issues read (no targets, no resolution pass, no rule candidates)']);
-      /** @type {{ number: number, base: string, head: string } | undefined} */
-      let pr;
-      if (values.pr !== undefined) {
-        if (!/^\d+$/.test(values.pr) || !values.base || !values.head) throw new CommandError(formatDiagnostic('S2-USAGE', '--pr needs a number plus --base <sha> and --head <sha>', 'pass the pull request number, its base and head commits'));
-        pr = { number: Number(values.pr), base: values.base, head: values.head };
-      }
-      if (values.from !== undefined && values.to === undefined) throw new CommandError(formatDiagnostic('S2-USAGE', '--from needs --to', 'pass both ends of the range'));
-      if (pr && (values.from !== undefined || values.to !== undefined)) throw new CommandError(formatDiagnostic('S2-USAGE', '--pr cannot be combined with --from/--to', 'review either a pull request or an explicit range'));
-      const paths = contextPaths(resolve(io.cwd, values.out ?? 'square2-review'));
+      const given = text(values, 'out') ?? 'square2-review';
+      const paths = contextPaths(resolve(io.cwd, given));
       const context = await impl.prepare({
-        repoRoot: repo.root, dir: repo.dir, config: repo.config, branch: values.branch ?? io.env.GITHUB_REF_NAME, lastReviewedSha, env: io.env, now: io.now ?? new Date(),
-        outDir: paths.dir, openIssues: targets.open, candidateTargets: targets.confirmed, pr, from: values.from, to: values.to,
+        repoRoot: root, settings: { review: model.review, policy: model.policy, guardrails: model.guardrails }, branch: text(values, 'branch') ?? io.env.GITHUB_REF_NAME, lastReviewedSha, env: io.env, now: io.now ?? new Date(),
+        outDir: paths.dir, openIssues: targets.open, candidateTargets: targets.confirmed, pr: prRange, from, to,
       });
       if (context && typeof context === 'object' && context.skip !== true && targets.unborn.length > 0) context.candidate_skipped = targets.unborn;
       writeJson(paths.file, context);
       const empty = context && typeof context === 'object' && (context.skip === true || (context.range && context.range.from_sha === context.range.to_sha));
-      out([empty ? 'review prepare: nothing new since the last review; no model call needed' : `review prepare: context written to ${paths.file}`]);
+      out([empty ? 'review prepare: nothing new since the last review; no model call needed' : `review prepare: context written to ${shownPath(contextPaths(given).file)}`]);
       return 0;
     }
 
-    const paths = contextPaths(resolve(io.cwd, values.context ?? 'square2-review'));
-    const context = readJson(paths.file, 'review context');
+    const paths = contextPaths(resolve(io.cwd, text(values, 'context') ?? 'square2-review'));
+    const context = readJson(paths.file, 'review context', shownPath(contextPaths(text(values, 'context') ?? 'square2-review').file));
     if (context && typeof context === 'object' && context.skip === true) {
-      // prepare decided there is nothing to review (empty range, or no group fits the budget): no model findings;
-      // a budget skip still publishes the range's escapes
-      const esc = sub === 'publish' && escapesEnabled(repo.config.raw) && context.skip_kind === 'budget' && io.env.GITHUB_TOKEN && values.test !== true ? await skippedEscapes({ context, repo, io, values }) : null;
       const reason = String(context.reason ?? 'nothing to review');
-      const escText = esc && (esc.created.length > 0 || esc.credited.length > 0 || esc.overflow.length > 0)
-        ? `escapes: ${esc.created.length} recorded, ${esc.credited.length} credited, ${esc.overflow.length} over the cap`
-        : null;
-      out([escText
-        ? `review ${sub}: skipped by prepare (${reason}); no findings reviewed; ${escText}; state unchanged`
-        : `review ${sub}: skipped by prepare (${reason}); nothing published, state unchanged`]);
-      if (sub === 'publish' && context.skip_kind === 'budget' && repo.config.raw.skip_note === true && io.env.GITHUB_TOKEN) {
-        const to = String(context.range?.to_sha ?? '');
+      out([`review ${sub}: skipped by prepare (${reason}); nothing published, state unchanged`]);
+      if (sub === 'publish' && context.skip_kind === 'budget' && model.review?.skip_note === true && io.env.GITHUB_TOKEN) {
+        const toSha = String(context.range?.to_sha ?? '');
         const scope = values.test === true ? `:test-${sha256Hex(`skip\0${testNonce(values, io)}`).slice(0, 16)}` : '';
-        const marker = `<!-- square2:skip:${to.replace(/[^0-9a-f]/g, '')}${scope} -->`;
-        await new StateIssue(github(io, values)).commentOnce(marker, `${marker}\nsquare² review skipped at \`${to.slice(0, 12).replace(/[^0-9a-f]/g, '')}\`: no group fits the input budget, even with a trimmed diff.\n`);
+        const marker = `<!-- square2:skip:${toSha.replace(/[^0-9a-f]/g, '')}${scope} -->`;
+        await new StateIssue(github(io, values)).commentOnce(marker, `${marker}\nsquare² review skipped at \`${toSha.slice(0, 12).replace(/[^0-9a-f]/g, '')}\`: no group fits the input budget, even with a trimmed diff.\n`);
       }
-      stepSummary(io, renderStepSummary({ status: 'skipped', reason: escText ? `${reason}; ${escText}` : reason }));
+      stepSummary(io, renderStepSummary({ status: 'skipped', reason }));
       return 0;
     }
-    const analysis = readAnalysis(resolve(io.cwd, values.analysis ?? 'square2-analysis'), context);
-    const configured = reviewConfig(repo.config.raw).config.reviewers;
-    const derived = await rederive({ context, analysis, validate: impl.validate, repo, allowSameFamily: values['allow-same-family'] === true, reviewers: configured });
+    const analysis = readAnalysis(resolve(io.cwd, text(values, 'analysis') ?? 'square2-analysis'), context);
+    const configured = reviewConfig(model.review).config.reviewers;
+    const derived = await rederive({ context, analysis, validate: impl.validate, root, allowSameFamily: values['allow-same-family'] === true, reviewers: configured });
 
     if (sub === 'validate') {
       if (!derived.ok) {
@@ -583,7 +720,7 @@ export async function reviewCommand(argv, io) {
         return 1;
       }
       const review = /** @type {any} */ (derived.review);
-      writeJson(resolve(io.cwd, values.out ?? join(paths.dir, 'review.json')), { ...review, resolutions: derived.resolutions });
+      writeJson(resolve(io.cwd, text(values, 'out') ?? join(paths.dir, 'review.json')), { ...review, resolutions: derived.resolutions });
       out([`review validate: ok, ${review.published.length} finding(s), demoted: ${review.demoted.length}${review.notes.length > 0 ? `, notes: ${review.notes.length}` : ''}`]);
       return 0;
     }
@@ -596,71 +733,53 @@ export async function reviewCommand(argv, io) {
     }
     const review = /** @type {any} */ (derived.review);
     const gh = github(io, values);
-    const settings = publishSettings(repo.config.raw);
-    const branch = typeof review.branch === 'string' && review.branch !== '' ? review.branch : values.branch ?? (await configuredBranch(gh, settings.branch));
+    const settings = publishSettings(model.review, model.policy);
+    const branch = typeof review.branch === 'string' && review.branch !== '' ? review.branch : text(values, 'branch') ?? settings.branch;
     const prRun = typeof review.range.branch_or_pr === 'string' && review.range.branch_or_pr.startsWith('pr:');
     const testRun = values.test === true;
     if (!prRun && !testRun) {
-      const wanted = await configuredBranch(gh, settings.branch);
+      const wanted = settings.branch;
       if (branch !== wanted) throw new CommandError(formatDiagnostic('S2-PUBLISH-BRANCH', `the review is of branch ${branch}, not the configured branch ${wanted}`, 'publish only reviews of the configured branch (or a pull request, or pass --test)'));
     }
     const toSha = String(review.range.to_sha);
     const state = new StateIssue(gh);
     const git = io.gitOps ?? apiGitOps(gh);
-    // a test publication is scoped to its nonce: its own run id and issue keys, never the production state or escapes
+    // a test publication is scoped to its nonce: its own run id and issue keys, never the production state
     const nonce = testRun ? testNonce(values, io) : undefined;
     const runId = testRun ? sha256Hex(canonicalStringify({ kind: 'review-test', input_id: review.input_id, nonce })) : String(review.input_id);
     let published = false;
     if (!testRun && (await state.read()).published_input_ids.includes(review.input_id)) {
       out([`review publish: input ${review.input_id.slice(0, 12)} already published; nothing to do`]);
-      // escapes are deduplicated by their per-fix markers only: an input id recorded by an earlier
-      // run that did not publish them (a v0.1.0 test run, a crash) never suppresses them
-      if (!prRun && escapesEnabled(repo.config.raw)) {
-        const head = await git.liveHead(repo.root, branch);
-        if (head !== null && (await git.isAncestor(repo.root, toSha, head))) {
-          const trailers = reviewTrailers(repo.config.raw);
-          const esc = await publishEscapes({ gh, escapes: contextEscapes(context, trailers), inputId: runId, cap: settings.cap, trailers, language: review.language === 'zh' ? 'zh' : 'en' });
-          if (esc.overflow.length > 0) await state.commentOnce(`<!-- square2:overflow:${runId} -->`, renderOverflow({ inputId: runId, overflow: esc.overflow, cap: settings.cap, remaining: Math.max(0, settings.cap - esc.escapesCounted), language: settings.language }));
-          if (esc && (esc.created.length > 0 || esc.credited.length > 0 || esc.overflow.length > 0)) out([`escapes: ${esc.created.length} recorded, ${esc.credited.length} credited, ${esc.overflow.length} over the cap`]);
-        }
-      }
     } else {
-      const isPr = typeof review.range.branch_or_pr === 'string' && review.range.branch_or_pr.startsWith('pr:');
+      const isPr = prRun;
       /** @type {string | null} */
       let head;
       let current;
       if (isPr) {
         const n = Number(review.range.branch_or_pr.slice(3));
-        head = git.pullHead ? await git.pullHead(repo.root, n) : await gh.pullHead(n);
+        head = git.pullHead ? await git.pullHead(root, n) : await gh.pullHead(n);
         current = head === toSha;
       } else {
-        head = await git.liveHead(repo.root, branch);
-        current = head !== null && (await git.isAncestor(repo.root, toSha, head));
+        head = await git.liveHead(root, branch);
+        current = head !== null && (await git.isAncestor(root, toSha, head));
       }
       if (!current) {
         out([isPr
           ? `review publish: pull request ${review.range.branch_or_pr.slice(3)} moved to ${head ? head.slice(0, 12) : 'an unknown head'} since ${toSha.slice(0, 12)}; skipped, state not advanced`
           : `review publish: ${toSha.slice(0, 12)} is no longer an ancestor of ${branch} (${head ? head.slice(0, 12) : 'unknown head'}); skipped, state not advanced`]);
       } else {
-        const trailers = reviewTrailers(repo.config.raw);
-        // escape records are experimental and off by default: then nothing is listed, created or credited
-        const esc = escapesEnabled(repo.config.raw)
-          ? await publishEscapes({ gh, escapes: !isPr && !testRun ? contextEscapes(context, trailers) : [], inputId: runId, cap: settings.cap, trailers, language: review.language === 'zh' ? 'zh' : 'en' })
-          : null;
-        const cands = await candidatesFrom({ context, analysis, repo, replay: io.replay });
+        const cands = await candidatesFrom({ context, analysis, root, model, replay: io.replay, run: io.run, today: inv.today?.() });
         const found = reviewItems(review);
         const items = testRun ? Object.assign(found.map((i) => ({ ...i, key: gateKey(i.key, nonce), labels: [...i.labels, TEST_LABEL] })), { rejected: found.rejected }) : found;
         const usage = review.usage && typeof review.usage === 'object' ? review.usage : null;
-        const price = priceTable(repo.config.raw);
+        const price = priceTable(model.review);
         const cost = usage && price ? { amount: estimateCost(usage, price), currency: price.currency } : null;
         const res = await publish({
           gh,
           state,
           run: { kind: 'review', inputId: runId, branch, sha: toSha, language: review.language === 'zh' ? 'zh' : 'en', test: testRun },
           items,
-          cap: Math.max(0, settings.cap - (esc?.escapesCounted ?? 0)),
-          configuredCap: settings.cap,
-          overflowFirst: esc?.overflow ?? [],
+          cap: settings.cap,
           notify: settings.notify,
           resolved: derived.resolutions,
           retarget: (Array.isArray(context.open_issues) ? context.open_issues : []).filter((/** @type {any} */ o) => typeof o.renamed_from === 'string' && typeof o.path === 'string' && typeof o.key === 'string').map((/** @type {any} */ o) => ({ key: o.key, path: o.path })),
@@ -676,7 +795,6 @@ export async function reviewCommand(argv, io) {
             sameFamily: review.same_family === true,
             usage,
             cost,
-            ...(esc ? { escapes: esc.unclassified.map((i) => ({ number: i.number, url: i.html_url, title: i.title })) } : {}),
           },
         });
         const explicit = context.explicit_range === true;
@@ -684,10 +802,10 @@ export async function reviewCommand(argv, io) {
         /** @param {string | null} last @returns {Promise<boolean>} may the state move from `last` to to_sha */
         const mayMove = async (last) => {
           if (isPr || explicit || testRun || last === null || last === toSha) return true;
-          if (!rewritten) return git.isAncestor(repo.root, last, toSha);
+          if (!rewritten) return git.isAncestor(root, last, toSha);
           // even after a force-push, never move back: a state already past to_sha stays (a gone sha is no descendant)
           try {
-            return !(await git.isAncestor(repo.root, toSha, last));
+            return !(await git.isAncestor(root, toSha, last));
           } catch (e) {
             if (e instanceof GitHubError && e.status === 404) return true;
             throw e;
@@ -712,15 +830,14 @@ export async function reviewCommand(argv, io) {
         if (rewritten && move) err([`note: history was rewritten; last_reviewed_sha set to ${toSha.slice(0, 12)}`]);
         if (explicit) err(['note: explicit --from/--to range; last_reviewed_sha not moved']);
         printResult(out, res);
-        if (esc && (esc.created.length > 0 || esc.credited.length > 0 || esc.overflow.length > 0)) out([`escapes: ${esc.created.length} recorded, ${esc.credited.length} credited, ${esc.overflow.length} over the cap, ${esc.unclassified.length} awaiting classification`]);
-        for (const [reason, n] of Object.entries(cands.dropped)) out([`candidates dropped (${reason}): ${n}`]);
+        for (const [reason, n] of Object.entries(cands.dropped)) out([`candidates dropped (${escapeLine(reason)}): ${n}`]);
         stepSummary(io, renderStepSummary({ status: 'ok', published: res.created, demoted: review.demoted.length, duplicates: Number(review.duplicates ?? 0), rejected: items.rejected ?? 0, usage, cost, sameFamily: review.same_family === true }));
         published = true;
       }
     }
-    if (repo.config.raw.budget !== false) {
+    if (model.review?.budget !== false) {
       try {
-        const b = budgetConfig(repo.config.raw);
+        const b = budgetConfig(model.review ?? {});
         const r = await checkBudget({ gh, state, now: io.now ?? new Date(), monthly: b.monthly, workflows: b.workflows, jobs: b.jobs });
         out([`budget: ${r.minutes} minutes month-to-date, threshold ${Math.round(r.threshold * 10) / 10}${r.warned ? ' (warning posted)' : ''}`]);
       } catch (e) {
@@ -736,15 +853,15 @@ export async function reviewCommand(argv, io) {
       return e.code;
     }
     if (e instanceof RunError) {
-      out([formatDiagnostic('S2-REVIEW-MODEL', e.message, e.instead)]);
+      out([formatDiagnostic('S2-REVIEW-MODEL', withoutPaths(e.message, roots), e.instead)]);
       return 2;
     }
     if (e instanceof PrepareError) {
-      out([formatDiagnostic('S2-REVIEW-PREPARE', e.message, 'fix the range or the review settings in .square2/config.yaml')]);
+      out([formatDiagnostic('S2-REVIEW-PREPARE', withoutPaths(e.message, roots), `fix the range or the review settings in ${REVIEW_FILE}`)]);
       return 2;
     }
     if (e instanceof GitError) {
-      out([formatDiagnostic('S2-GIT', e.message.split('\n')[0], 'run inside the repository with the commits fetched (fetch-depth: 0)')]);
+      out([formatDiagnostic('S2-GIT', withoutPaths(e.message.split('\n')[0] ?? '', roots), 'run inside the repository with the commits fetched (fetch-depth: 0)')]);
       return 2;
     }
     if (e instanceof GitHubError) {
@@ -776,15 +893,17 @@ export function ownFamilyEnv(context, name, io) {
 
 /**
  * `square2 review run`: the analysis step (no repository, no GitHub credentials).
- * @param {Record<string, string | boolean | undefined>} values
+ * @param {Invocation['values']} values
  * @param {Io} io
  * @param {(lines: string[]) => void} out
  * @returns {Promise<0 | 1 | 2>}
  */
 async function runCommand(values, io, out) {
-  const paths = contextPaths(resolve(io.cwd, typeof values.context === 'string' ? values.context : 'square2-review'));
-  const outDir = resolve(io.cwd, typeof values.out === 'string' ? values.out : 'square2-analysis');
-  const context = readJson(paths.file, 'review context');
+  const givenContext = text(values, 'context') ?? 'square2-review';
+  const givenOut = text(values, 'out') ?? 'square2-analysis';
+  const paths = contextPaths(resolve(io.cwd, givenContext));
+  const outDir = resolve(io.cwd, givenOut);
+  const context = readJson(paths.file, 'review context', shownPath(contextPaths(givenContext).file));
   if (context?.skip === true || !context?.range || context.range.from_sha === context.range.to_sha) {
     out([context?.skip_kind === 'budget' ? `review run: skipped (${String(context.reason)}); no model call` : 'review run: nothing new to review; no model call']);
     return 0;
@@ -812,6 +931,6 @@ async function runCommand(values, io, out) {
     return 2;
   }
   writeAnalysis(outDir, res);
-  out([`review run: ${res.usage.model_used} answered after ${res.usage.attempts.length} attempt(s); analysis written to ${outDir}`]);
+  out([`review run: ${res.usage.model_used} answered after ${res.usage.attempts.length} attempt(s); analysis written to ${shownPath(givenOut)}`]);
   return 0;
 }

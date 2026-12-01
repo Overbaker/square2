@@ -109,3 +109,8 @@ test('the result is sorted by guardrail, path, line, subject', () => {
   ]);
   for (let i = 1; i < out.length; i++) assert.ok(compareFindings(out[i - 1], out[i]) < 0);
 });
+
+test('a control character in the path is S2-ENGINE-FAILED', () => {
+  assert.throws(() => finalizeFindings([{ guardrail: 'S2-DEP-VENDOR', path: 'a\u0000b.ts', subject: 'pg' }], G),
+    (err) => err instanceof ToolError && err.code === 'S2-ENGINE-FAILED');
+});
