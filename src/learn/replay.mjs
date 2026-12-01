@@ -664,11 +664,19 @@ function withoutPaths(err, pairs) {
  * the repository do not change; every temporary worktree is removed. A commit that the pipeline
  * could not judge is a ReplayError with the diagnostics of the pipeline. No error, line or report
  * holds the path of the checkout (`<root>`) or of the worktree.
- * @param {ReplayOptions} options
+ * @param {ReplayOptions} given an equal notice line goes to its `notice` once
  * @returns {Promise<{ guardrail: string, results: ReplayResult[] }>}
  */
-export async function replay(options) {
-  checkedOptions(options);
+export async function replay(given) {
+  checkedOptions(given);
+  /** @type {Set<string>} */
+  const seen = new Set();
+  /** @type {ReplayOptions} */
+  const options = { ...given, notice: (line) => {
+    if (seen.has(line)) return;
+    seen.add(line);
+    given.notice?.(line);
+  } };
   const today = checkedToday(options.today);
   const top = await topLevel(options.root);
   if (top === null) throw new ToolError(USAGE, 'replay runs inside a git work tree', 'run it at the top level of the repository');
@@ -697,7 +705,7 @@ async function replayIn(root, real, options, today, pairs) {
   if (await gitStep(() => isShallow(root), 'looking at the history')) {
     throw new ToolError('S2-HISTORY', 'the repository is a shallow clone, so the first parent of a commit cannot be known', 'fetch the full history (git fetch --unshallow) and run again');
   }
-  const model = await loadModel(root, { today });
+  const model = await loadModel(root, { today, notice: (line) => options.notice?.(shown(line, pairs)) });
   if (model.diagnostics.length > 0) throw modelError('the model of the work tree', model.diagnostics, pairs);
 
   /** @type {Guardrail} */
@@ -788,7 +796,7 @@ async function replayIn(root, real, options, today, pairs) {
       fresh = false;
       await overlay(tree, { record, fixtures, policy, preFormat }, sha);
       const parents = await parentsOf(tree, sha);
-      const result = await runCheck({ root: tree, only: [id], base: parents[0] ?? sha, today, run: options.run, notice, resolveBin: options.resolveBin });
+      const result = await runCheck({ root: tree, only: [id], base: parents[0] ?? sha, today, run: options.run, notice, resolveBin: options.resolveBin, paths: pairs });
       const stats = /** @type {Record<string, { hits: number, unknown: boolean }> | undefined} */ (result.report.guardrails)?.[id];
       if (result.exitCode === 2 || stats === undefined || stats.unknown) {
         const diagnostics = /** @type {unknown[]} */ (Array.isArray(result.report.diagnostics) ? result.report.diagnostics : []).filter((l) => typeof l === 'string');

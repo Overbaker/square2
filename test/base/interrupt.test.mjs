@@ -14,6 +14,7 @@ const PROCESS = pathToFileURL(new URL('../../src/base/process.mjs', import.meta.
  * @returns {boolean}
  */
 function alive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error(`no process id: ${String(pid)}`);
   try {
     process.kill(pid, 0);
     return true;
@@ -49,14 +50,27 @@ const guard = onInterrupt(async () => {
   await run(['node', '-e', 'setTimeout(() => {}, 300)'], { cwd: dir });
   writeFileSync(join(dir, 'cleanup-done'), guard.signal ?? 'none');
 });
-run(['node', '-e', 'require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)', join(dir, 'program.pid')], { cwd: dir }).then(() => {
+run(['node', '-e', 'require("node:fs").writeFileSync(require("node:path").join(process.argv[1], String(process.pid)), ""); setTimeout(() => {}, 60000)', join(dir, 'programs')], { cwd: dir }).then(() => {
   run(['node', '-e', 'require("node:fs").writeFileSync(process.argv[1], "")', join(dir, 'late-program')], { cwd: dir }).then(() => writeFileSync(join(dir, 'late-settled'), ''));
 });
 `;
+  mkdirSync(join(dir, 'programs'));
   const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: 'ignore' });
   /** @type {Promise<{ code: number | null, signal: NodeJS.Signals | null }>} */
   const ended = new Promise((resolve) => { child.on('exit', (code, signal) => resolve({ code, signal })); });
   return { child, ended };
+}
+
+/**
+ * @param {string} dir
+ * @returns {number[]} the process ids recorded as empty files named by the id; a name that is no
+ * positive whole number is an error
+ */
+function recorded(dir) {
+  return readdirSync(dir).map((name) => {
+    if (!/^[1-9][0-9]*$/.test(name)) throw new Error(`no process id: ${JSON.stringify(name)}`);
+    return Number(name);
+  });
 }
 
 /** Let the event loop run two turns, in which a waiting signal is delivered. */
@@ -69,12 +83,12 @@ for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) {
     const dir = mkdtempSync(join(tmpdir(), 'square2-interrupt-'));
     try {
       const { child, ended } = worker(dir);
-      await until(() => existsSync(join(dir, 'program.pid')) && readFileSync(join(dir, 'program.pid'), 'utf8') !== '');
-      const program = Number(readFileSync(join(dir, 'program.pid'), 'utf8'));
+      await until(() => readdirSync(join(dir, 'programs')).length > 0);
+      const [program] = recorded(join(dir, 'programs'));
       child.kill(signal);
       assert.deepEqual(await ended, { code: null, signal });
       assert.equal(readFileSync(join(dir, 'cleanup-done'), 'utf8'), signal, 'the cleanup ran to its end, and it could start a program');
-      await until(() => !alive(program));
+      await until(() => !alive(/** @type {number} */ (program)));
       assert.equal(existsSync(join(dir, 'late-program')), false, 'no program starts outside the cleanup after the signal');
       assert.equal(existsSync(join(dir, 'late-settled')), false);
     } finally {
@@ -87,7 +101,7 @@ test('onInterrupt: a second signal while the cleanup runs is ignored, and the pr
   const dir = mkdtempSync(join(tmpdir(), 'square2-interrupt-'));
   try {
     const { child, ended } = worker(dir);
-    await until(() => existsSync(join(dir, 'program.pid')) && readFileSync(join(dir, 'program.pid'), 'utf8') !== '');
+    await until(() => readdirSync(join(dir, 'programs')).length > 0);
     child.kill('SIGINT');
     await until(() => existsSync(join(dir, 'cleanup-started')));
     child.kill('SIGTERM');
@@ -235,12 +249,13 @@ await withTemporaryWorktree(${JSON.stringify(repo)}, 'HEAD', async (tree) => {
 
 test('onInterrupt: a started program whose child holds its pipe is stopped at once, and a cleanup that waits for its call does not wait for the time limit', { timeout: 20000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'square2-interrupt-'));
-  const grandchild = join(dir, 'grandchild.pid');
+  const grandchild = join(dir, 'grandchildren');
+  mkdirSync(grandchild);
   try {
     const { child, ended } = moduleChild(`
 import { writeFileSync } from 'node:fs';
 import { onInterrupt, run } from ${JSON.stringify(PROCESS)};
-const script = 'const c = require("node:child_process").spawn("sleep", ["30"], { stdio: "inherit" }); require("node:fs").writeFileSync(process.argv[1], String(c.pid)); setTimeout(() => {}, 60000)';
+const script = 'const c = require("node:child_process").spawn("sleep", ["30"], { stdio: "inherit" }); require("node:fs").writeFileSync(require("node:path").join(process.argv[1], String(c.pid)), ""); setTimeout(() => {}, 60000)';
 const pending = run(['node', '-e', script, ${JSON.stringify(grandchild)}], { cwd: ${JSON.stringify(dir)}, timeoutMs: 120000 });
 onInterrupt(async () => {
   await pending.catch(() => {});
@@ -248,14 +263,14 @@ onInterrupt(async () => {
 });
 await pending;
 `);
-    await until(() => existsSync(grandchild) && readFileSync(grandchild, 'utf8') !== '');
+    await until(() => readdirSync(grandchild).length > 0);
     child.kill('SIGTERM');
     assert.deepEqual(await ended, { code: null, signal: 'SIGTERM' });
     assert.ok(existsSync(join(dir, 'cleanup-done')));
   } finally {
-    if (existsSync(grandchild)) {
+    for (const pid of existsSync(grandchild) ? recorded(grandchild) : []) {
       try {
-        process.kill(Number(readFileSync(grandchild, 'utf8')), 'SIGKILL');
+        process.kill(pid, 'SIGKILL');
       } catch {
       }
     }

@@ -44,10 +44,11 @@ export function recallRows(defects, layerOf, unproven) {
  * introducing commit and not on its first parent.
  * @param {string} root
  * @param {import('../model/load.mjs').Model} model
+ * @param {(line: string) => void} notice gets the lines that a failed git command printed
  * @returns {Promise<Recall>}
  */
-export async function recall(root, model) {
-  const ledger = await validateLedger(root, model);
+export async function recall(root, model, notice) {
+  const ledger = await validateLedger(root, model, notice);
   const rows = recallRows(ledger.defects, catcherLayers(model.guardrails), ledger.unproven);
   return { valid: ledger.findings.length === 0, findings: ledger.findings, rows };
 }

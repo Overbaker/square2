@@ -136,10 +136,13 @@ test('a pnpm that fails on a config dependency gets the fix text that says why',
   await assert.rejects(units.check(await checkContext(repo, { ids: ['ARCH-UNIT'], run: failingRun('pnpm', failed, []) })), (e) => {
     assert.ok(e instanceof ToolError);
     assert.equal(e.code, 'S2-TOOL');
-    assert.match(e.message, /^cannot list the pnpm workspace in \.: pnpm ls -r --depth -1 --json exited 1: Failed to resolve config dependency/);
+    assert.match(e.message, /^cannot list the pnpm workspace in \.: pnpm ls -r --depth -1 --json exited 1$/);
     assert.equal(e.instead, CONFIG_DEP_FIX);
     return true;
   });
+  const told = await checkContext(repo, { ids: ['ARCH-UNIT'], run: failingRun('pnpm', failed, []) });
+  await assert.rejects(units.check(told), (e) => e instanceof ToolError && e.code === 'S2-TOOL');
+  assert.deepEqual(told.notices, ['pnpm ls -r --depth -1 --json: Error: ERR_PNPM_BAD_CONFIG_DEP', 'pnpm ls -r --depth -1 --json:   Failed to resolve config dependency cfg-dep@1.0.0']);
 });
 
 /**

@@ -6,7 +6,7 @@ import { isRegularFile } from '../../base/git.mjs';
 import { matchGlob } from '../../base/glob.mjs';
 import { isOsError } from '../../base/process.mjs';
 import { directoriesOf } from '../../model/architecture.mjs';
-import { realRoot } from '../engine-util.mjs';
+import { noticeProgram, realRoot } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').CheckContext} CheckContext */
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
@@ -138,11 +138,6 @@ function isDirectory(path) {
   }
 }
 
-/** @param {string} text */
-function lastLine(text) {
-  return text.trim().split('\n').map((l) => l.trim()).filter((l) => l !== '').slice(-1)[0] ?? '';
-}
-
 /**
  * Start the first candidate of a tool that exists. A missing tool, one that cannot start, one whose
  * output passes the limit and one stopped by a signal or the time limit are `S2-TOOL`; the exit code
@@ -158,7 +153,8 @@ function lastLine(text) {
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
 async function runTool(ctx, roots, tool, args, cwd, instead, extraEnv, label = `${tool} ${args.join(' ')}`) {
-  if (!isDirectory(cwd)) throw toolError(`cannot run ${label}: the directory ${cwd} does not exist`, instead);
+  const shownRoots = [roots.root, roots.modelRoot];
+  if (!isDirectory(cwd)) throw toolError(`cannot run ${label}: the directory ${inside(roots.root, cwd) ?? inside(roots.modelRoot, cwd) ?? 'of the workspace'} does not exist`, instead);
   for (const prefix of toolCandidates(ctx, roots, tool)) {
     let res;
     try {
@@ -167,12 +163,14 @@ async function runTool(ctx, roots, tool, args, cwd, instead, extraEnv, label = `
       const e = /** @type {any} */ (err);
       if (!isOsError(err) && !(err instanceof Error && e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')) throw err;
       if (e.code === 'ENOENT') continue;
-      throw toolError(`${label} could not run: ${e.message}`, instead);
+      throw toolError(e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? `${label} could not run: it printed more than the output limit` : `${label} could not run: spawn ${errorCode(err)}`, instead);
     }
     if (res && res.timedOut === true) {
+      noticeProgram(ctx.notice, label, res, shownRoots);
       throw toolError(`${label} was stopped by the time limit of ${TOOL_TIMEOUT_MS / 1000} s`, instead);
     }
     if (!res || typeof res.code !== 'number') {
+      if (res) noticeProgram(ctx.notice, label, res, shownRoots);
       throw toolError(`${label} was stopped by ${res?.signal ?? 'a signal'} (the time limit is ${TOOL_TIMEOUT_MS / 1000} s)`, instead);
     }
     return { code: res.code, stdout: typeof res.stdout === 'string' ? res.stdout : '', stderr: typeof res.stderr === 'string' ? res.stderr : '' };
@@ -302,7 +300,8 @@ export async function discoverMembers(ctx, source, files, roots = { root: realRo
       const fix = configDependency
         ? 'the listing runs pnpm offline with an empty store, and this pnpm version cannot list a workspace with config dependencies that way: use a pnpm version that can, or declare the members with a workspace of kind directories'
         : version ? `install pnpm ${version}, the version that packageManager of package.json names, so that it runs without the network` : instead;
-      throw toolError(`cannot list the ${tool} workspace in ${dir}: ${label} exited ${res.code}: ${lastLine(res.stderr) || lastLine(res.stdout)}`, fix);
+      noticeProgram(ctx.notice, label, res, [roots.root, roots.modelRoot]);
+      throw toolError(`cannot list the ${tool} workspace in ${dir}: ${label} exited ${res.code}`, fix);
     }
     /** @type {unknown[]} */
     let printed;
@@ -342,6 +341,7 @@ export async function discoverMembers(ctx, source, files, roots = { root: realRo
   const args = ['-b', '--dry', '--verbose', '--pretty', 'false', '--locale', 'en', solution.startsWith('-') ? `./${solution}` : solution];
   const res = await runTool(ctx, roots, 'tsc', args, roots.root, `install typescript in the repository or on PATH, and fix the solution ${solution}`);
   if (res.code !== 0) {
+    noticeProgram(ctx.notice, `tsc ${args.join(' ')}`, res, [roots.root, roots.modelRoot]);
     return {
       paths: [],
       failed: true,
@@ -349,7 +349,7 @@ export async function discoverMembers(ctx, source, files, roots = { root: realRo
         guardrail: 'ARCH-TSCONFIG',
         path: solution,
         subject: `solution graph of workspace ${source.id} cannot be listed`,
-        message: `cannot list the solution graph: tsc ${args.join(' ')} exited ${res.code}: ${lastLine(res.stderr) || lastLine(res.stdout)}`,
+        message: `cannot list the solution graph: tsc ${args.join(' ')} exited ${res.code}`,
         instead: 'fix the solution and its project references',
       }],
     };

@@ -35,13 +35,6 @@ test('the usage text names the options of every command', () => {
   assert.match(USAGE, /^ {2}--help/m);
 });
 
-test('the usage text lists what is gone with what to use instead', () => {
-  const gone = USAGE.slice(USAGE.indexOf('Gone in 0.2'));
-  for (const old of ['check --rev <sha>', 'check-policy', 'config get <key>']) assert.ok(gone.includes(old), old);
-  assert.match(gone, /use judge --base <rev>/);
-  assert.match(gone, /use get <key>/);
-});
-
 test('--help and -h alone, and the help options of a command, print the usage text and exit 0, also outside a repository', async () => {
   const dir = tempDir('square2-cli-help-');
   for (const args of [['--help'], ['-h'], ['check', '--help'], ['judge', '-h'], ['review', '--help'], ['publish-gate', '--help']]) {

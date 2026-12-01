@@ -854,7 +854,7 @@ export async function selectJourneys(options) {
       refuseDirectories(root, paths, [...treeFiles, ...await trackedFiles(root, paths)]);
       arch = candidateArchitecture(root, readTreeModel(root, today, new Set(treeFiles)));
     } else {
-      arch = candidateArchitecture(root, await loadModel(root, { today }));
+      arch = candidateArchitecture(root, await loadModel(root, { today, notice: (line) => notice(outLine(line, root)) }));
       treeFiles = await gitFiles(root);
       refuseDirectories(root, paths, [...treeFiles, ...await trackedFiles(root, paths)]);
       /** @type {string | null} */

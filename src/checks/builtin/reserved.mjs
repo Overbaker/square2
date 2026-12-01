@@ -4,6 +4,7 @@ import { compareStrings } from '../../base/canonical-json.mjs';
 import { ToolError } from '../../base/diagnostics.mjs';
 import { executable, GitError, isRegularFile, listIndex, runGit } from '../../base/git.mjs';
 import { isOsError } from '../../base/process.mjs';
+import { gitFailure, noticeProgram } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
 /** @typedef {import('../../model/architecture.mjs').Reserved} Reserved */
@@ -19,13 +20,15 @@ const UNREADABLE = Object.freeze(['ENOENT', 'ENOTDIR']);
 /**
  * @template T
  * @param {() => Promise<T>} work
+ * @param {(line: string) => void} notice
+ * @param {string} root
  * @returns {Promise<T>}
  */
-async function gitStep(work) {
+async function gitStep(work, notice, root) {
   try {
     return await work();
   } catch (err) {
-    if (err instanceof GitError) throw new ToolError('S2-TOOL', `git failed while checking reserved files: ${err.message}`, 'make sure git works in this repository and run again');
+    if (err instanceof GitError) throw gitFailure(err, 'checking reserved files', 'make sure git works in this repository and run again', notice, [root]);
     throw err;
   }
 }
@@ -48,11 +51,15 @@ function compile(rule, source) {
  * @param {string} root
  * @param {string} dir
  * @param {string} base
+ * @param {(line: string) => void} notice
  * @returns {Promise<{ path: string, mode: string, oid: string }[]>}
  */
-async function baseFiles(root, dir, base) {
-  const result = await gitStep(() => runGit(root, ['--literal-pathspecs', 'ls-tree', '-z', base, '--', `${dir}/`]));
-  if (result.code !== 0) throw new ToolError('S2-HISTORY', `cannot read ${dir} at the base commit ${base}: ${result.stderr.trim()}`, 'fetch the base commit or name one');
+async function baseFiles(root, dir, base, notice) {
+  const result = await gitStep(() => runGit(root, ['--literal-pathspecs', 'ls-tree', '-z', base, '--', `${dir}/`]), notice, root);
+  if (result.code !== 0) {
+    noticeProgram(notice, `git (reading ${dir} at the base commit)`, result, [root]);
+    throw new ToolError('S2-HISTORY', `cannot read ${dir} at the base commit ${base}: git exited ${result.code}`, 'fetch the base commit or name one');
+  }
   /** @type {{ path: string, mode: string, oid: string }[]} */
   const out = [];
   for (const record of result.stdout.split('\0')) {
@@ -67,11 +74,15 @@ async function baseFiles(root, dir, base) {
 /**
  * @param {string} root
  * @param {string} path
+ * @param {(line: string) => void} notice
  * @returns {Promise<string>} the object id of the work-tree bytes, without filters
  */
-async function hashObject(root, path) {
-  const r = await gitStep(() => runGit(root, ['hash-object', '--no-filters', '--', path]));
-  if (r.code !== 0) throw new ToolError('S2-TOOL', `git hash-object failed for ${path}: ${r.stderr.trim()}`, 'make the file readable and run again');
+async function hashObject(root, path, notice) {
+  const r = await gitStep(() => runGit(root, ['hash-object', '--no-filters', '--', path]), notice, root);
+  if (r.code !== 0) {
+    noticeProgram(notice, `git hash-object (${path})`, r, [root]);
+    throw new ToolError('S2-TOOL', `git hash-object failed for ${path}: it exited ${r.code}`, 'make the file readable and run again');
+  }
   return r.stdout.trim();
 }
 
@@ -81,8 +92,9 @@ async function hashObject(root, path) {
  * @param {Index} index
  * @param {string | null} base
  * @param {RawFinding[]} findings
+ * @param {(line: string) => void} notice
  */
-async function checkDirectory(root, rule, index, base, findings) {
+async function checkDirectory(root, rule, index, base, findings, notice) {
   const pattern = compile(rule, rule.pattern);
   const prefixPattern = compile(rule, rule.prefix_pattern ?? rule.pattern);
   /**
@@ -117,7 +129,7 @@ async function checkDirectory(root, rule, index, base, findings) {
   /** @type {{ version: bigint | string, path: string } | undefined} */
   let maximum;
   if (rule.append_only && base) {
-    for (const { path, mode, oid } of await baseFiles(root, rule.dir, base)) {
+    for (const { path, mode, oid } of await baseFiles(root, rule.dir, base, notice)) {
       const name = posix.basename(path);
       if (!pattern.test(name)) continue;
       existing.add(path);
@@ -126,7 +138,7 @@ async function checkDirectory(root, rule, index, base, findings) {
       const abs = join(root, path);
       const same = index.has(path) && isRegularFile(abs, root) &&
         mode === (executable(lstatSync(abs).mode) ? '100755' : '100644') &&
-        await hashObject(root, path) === oid;
+        await hashObject(root, path, notice) === oid;
       if (!same) report(path, `${name} was changed or removed`, 'file present at the base was changed or removed', 'restore the base file and append a new file');
     }
   }
@@ -183,17 +195,18 @@ async function checkDirectory(root, rule, index, base, findings) {
  * @param {string} root
  * @param {readonly Reserved[]} reserved
  * @param {string | null} base the resolved base commit
+ * @param {(line: string) => void} [notice] gets the lines that a failed git command printed
  * @returns {Promise<RawFinding[]>}
  */
-export async function checkReserved(root, reserved, base) {
+export async function checkReserved(root, reserved, base, notice = () => {}) {
   const missing = reserved.find((rule) => rule.append_only && !base);
   if (missing) throw new ToolError('S2-HISTORY', `reserved entry ${missing.id} is append_only, and the base commit cannot be resolved`, 'fetch the base commit or name one');
   /** @type {RawFinding[]} */
   const findings = [];
   const rules = reserved.filter((rule) => rule.strict || rule.unique_prefix !== undefined);
   if (rules.length === 0) return findings;
-  const index = await gitStep(() => listIndex(root));
-  for (const rule of rules) await checkDirectory(root, rule, index, base, findings);
+  const index = await gitStep(() => listIndex(root), notice, root);
+  for (const rule of rules) await checkDirectory(root, rule, index, base, findings, notice);
   return findings;
 }
 
@@ -205,6 +218,6 @@ export const check = {
     if (!ctx.guardrails.some((g) => g.id === RESERVED_ID)) return { findings: [], version: 'builtin', unknown: [] };
     const m = ctx.model.architecture;
     if (!m) throw new ToolError('S2-MODEL', `${MANIFEST} is missing, and guardrail ${RESERVED_ID} needs it`, `add ${MANIFEST}, or move guardrail ${RESERVED_ID} out of observe and enforce`);
-    return { findings: await checkReserved(ctx.root, m.reserved, ctx.base), version: 'builtin', unknown: [] };
+    return { findings: await checkReserved(ctx.root, m.reserved, ctx.base, ctx.notice), version: 'builtin', unknown: [] };
   },
 };

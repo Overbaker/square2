@@ -5,11 +5,17 @@
     "your-login"
   ],
   "protected": [
-    ".square2/**"
+    ".githooks/pre-push",
+    ".github/workflows/square2-*.yml"
   ],
+  "watched": [],
   "max_exception_ttl_days": 90,
   "generated": [
     "**/generated/**"
   ],
+  "anchors": [
+    ".square2/*.md"
+  ],
+  "engines": {},
   "vendored_path": "tools/square2"
 }

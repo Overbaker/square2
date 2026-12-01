@@ -5,13 +5,15 @@ export const EXIT_CANNOT_RUN = 2;
 const CODE_PATTERN = /^[A-Z0-9-]+$/;
 
 /**
- * Make text safe for a single diagnostic line.
+ * Make text safe for a single diagnostic line: the backslash, control characters, the line and
+ * paragraph separators and the direction characters (U+061C, U+200E, U+200F, U+202A to U+202E,
+ * U+2066 to U+2069) are escaped.
  * @param {string} text
  * @returns {string}
  */
 export function escapeLine(text) {
   if (typeof text !== 'string') throw new TypeError('escapeLine expects a string');
-  return text.replace(/[\\\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (ch) => {
+  return text.replace(/[\\\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (ch) => {
     switch (ch) {
       case '\\': return '\\\\';
       case '\n': return '\\n';

@@ -1,14 +1,16 @@
 # square² daily cross-family review (advisory: findings become issues, nothing blocks).
 # Enable with the repository variable SQ2_REVIEW_ENABLED=true.
-# A manual dispatch runs even while it is disabled (for the pilot); the schedule needs the variable.
-# The reviewed branch is `branch:` in .square2/config.yaml (the schedule itself fires on the default branch).
+# CONSUMER: tools/square2 in the steps below is the vendored_path of .square2/policy.json.
+# A manual dispatch runs even while it is disabled; the schedule needs the variable.
+# The reviewed branch is "branch" in .square2/policy.json (the schedule itself fires on the default branch).
 # Variables: SQ2_AZURE_OPENAI_ENDPOINT (https://<resource>.openai.azure.com/), SQ2_REVIEW_MODEL,
 # SQ2_REVIEW_FALLBACK_MODEL (optional). Secret: SQ2_AZURE_OPENAI_API_KEY (analyze job only).
 # Optional: SQ2_LLM_BASE_URL (an OpenAI-compatible Responses gateway, used verbatim instead of the
 # Azure endpoint), SQ2_LLM_RETRIES (provider retries, default 20), SQ2_ANALYZE_RUNS_ON (a JSON
 # runs-on value for the analyze job only, e.g. ["self-hosted","sq2-analyze"]; default ubuntu-latest).
 #
-# Trust split: prepare and publish run with repository content and an issues token;
+# Trust split: prepare and publish run with repository content and an issues token, on a checkout
+# with the full history (a candidate of the review is replayed; a shallow clone cannot be);
 # analyze runs the model with no checkout, no GitHub token (permissions: {}) and only the LLM key.
 name: square2-review
 
@@ -54,16 +56,33 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      # The branch under review comes from .square2/config.yaml, not from the ref the schedule fired on.
+      # The branch under review comes from .square2/policy.json, not from the ref the schedule fired on.
+      # get exits 0 with the value. The policy requires the key, so any other exit (2: an invalid
+      # model or a tampered copy) fails the step after the line of the tool.
       - name: reviewed branch
         id: branch
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          branch="$(node tools/square2/bin/square2.mjs config get branch || true)"
-          [ -n "$branch" ] || branch="$DEFAULT_BRANCH"
+          if [ ! -f tools/square2/bin/square2.mjs ]; then
+            echo "::error::square2 cannot run: the vendored tool (tools/square2/bin/square2.mjs) is not in this checkout"
+            exit 1
+          fi
+          set +e
+          branch="$(node tools/square2/bin/square2.mjs get branch)"
+          code=$?
+          set -e
+          case "$code" in
+            0) ;;
+            1)
+              echo "::error::square2 get branch printed no branch"
+              exit 1
+              ;;
+            *)
+              echo "::error::square2 cannot tell the configured branch (get exited $code)"
+              exit 1
+              ;;
+          esac
           if ! git check-ref-format --branch "$branch" >/dev/null 2>&1; then
-            echo "::error::branch '$branch' from .square2/config.yaml is not a valid branch name"
+            echo "::error::branch '$branch' from .square2/policy.json is not a valid branch name"
             exit 1
           fi
           git checkout --quiet --detach "refs/remotes/origin/$branch"
@@ -99,7 +118,7 @@ jobs:
   analyze:
     needs: prepare
     if: needs.prepare.outputs.skip == 'false'
-    # only this job may run on a self-hosted runner (non-root user; see docs/consumer-guide.md)
+    # only this job may run on a self-hosted runner (as a non-root user)
     runs-on: ${{ vars.SQ2_ANALYZE_RUNS_ON != '' && fromJSON(vars.SQ2_ANALYZE_RUNS_ON) || 'ubuntu-latest' }}
     timeout-minutes: 60
     permissions: {}

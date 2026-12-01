@@ -7,7 +7,8 @@ import { GitError, listFiles, resolveBase, runGit, snapshotDiff, statusSnapshot 
 import { matchGlob } from '../base/glob.mjs';
 import { mapConcurrent, run as processRun } from '../base/process.mjs';
 import { VERSION } from '../base/version.mjs';
-import { excludesOf, fixtureFiles } from '../checks/engine-util.mjs';
+import { excludesOf, fixtureFiles, gitFailure } from '../checks/engine-util.mjs';
+import { noticeSink, rootLabels, withoutPaths } from '../base/notices.mjs';
 import { CHECKS } from '../checks/index.mjs';
 import { FIXTURES_DIR, loadModel, modelDigest } from '../model/load.mjs';
 import { classify } from './classify.mjs';
@@ -35,6 +36,7 @@ import { buildReport, decide, outputLines } from './report.mjs';
  * @property {number} [concurrency] how many programs run at once; default: the number of processors
  * @property {(line: string) => void} [notice] called with each notice as it happens
  * @property {(name: string, pkg: string) => string[]} [resolveBin] for tests: how an engine finds a Node tool
+ * @property {ReadonlyArray<[string, string]>} [paths] more paths that notices and lines show by a label (a path and its label)
  */
 
 /**
@@ -68,13 +70,15 @@ function engineFailed(message) {
  * @template T
  * @param {() => Promise<T>} work
  * @param {string} what
+ * @param {(line: string) => void} notice gets the lines that a failed git command printed
+ * @param {string} root
  * @returns {Promise<T>}
  */
-async function gitStep(work, what) {
+async function gitStep(work, what, notice, root) {
   try {
     return await work();
   } catch (err) {
-    if (err instanceof GitError) throw new ToolError('S2-TOOL', `git failed while ${what}: ${err.message}`, GIT_INSTEAD);
+    if (err instanceof GitError) throw gitFailure(err, what, GIT_INSTEAD, notice, [root]);
     throw err;
   }
 }
@@ -93,6 +97,23 @@ function sorted(lines) {
  */
 function ordered(lines) {
   return [...lines].sort(compareStrings);
+}
+
+/**
+ * The notices in a fixed order: the groups (the lines of one program, or one line of the tool) sorted
+ * by their text, two equal groups once, the lines of each group in their order; the lines of `kept`
+ * are sorted in among them, every one kept.
+ * @param {ReadonlyArray<readonly string[]>} groups
+ * @param {readonly string[]} [kept]
+ * @returns {string[]}
+ */
+function noticeOrder(groups, kept = []) {
+  /** @type {Map<string, readonly string[]>} */
+  const unique = new Map();
+  for (const g of groups) unique.set(g.join('\n'), g);
+  /** @type {Array<[string, readonly string[]]>} */
+  const all = [...unique.entries(), ...kept.map((l) => /** @type {[string, readonly string[]]} */ ([l, [l]]))];
+  return all.sort((a, b) => compareStrings(a[0], b[0])).flatMap(([, lines]) => lines);
 }
 
 /**
@@ -211,10 +232,11 @@ async function headCommit(root) {
 /**
  * @param {string} root
  * @param {string} ref
+ * @param {(line: string) => void} notice
  * @returns {Promise<string | null>}
  */
-async function commitOf(root, ref) {
-  const r = await gitStep(() => runGit(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]), 'resolving the base');
+async function commitOf(root, ref, notice) {
+  const r = await gitStep(() => runGit(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]), 'resolving the base', notice, root);
   return r.code === 0 ? r.stdout.trim() : null;
 }
 
@@ -240,8 +262,8 @@ async function chooseBase(root, named, branch, notice) {
       throw err;
     }
   } else {
-    if (typeof branch === 'string' && branch !== '') target = await commitOf(root, `refs/remotes/origin/${branch}`);
-    target ??= await commitOf(root, 'refs/remotes/origin/HEAD');
+    if (typeof branch === 'string' && branch !== '') target = await commitOf(root, `refs/remotes/origin/${branch}`, notice);
+    target ??= await commitOf(root, 'refs/remotes/origin/HEAD', notice);
   }
   if (target === null) return null;
   const shown = named ?? target;
@@ -249,7 +271,7 @@ async function chooseBase(root, named, branch, notice) {
     if (named !== undefined && named !== null) throw new ToolError('S2-HISTORY', `HEAD has no commit, so the base ${JSON.stringify(shown)} has no merge base with it`, 'commit first, then run again');
     return null;
   }
-  const merge = await gitStep(() => runGit(root, ['merge-base', head, target]), 'resolving the base');
+  const merge = await gitStep(() => runGit(root, ['merge-base', head, target]), 'resolving the base', notice, root);
   if (merge.code !== 0) {
     if (named !== undefined && named !== null) throw new ToolError('S2-HISTORY', `the base ${JSON.stringify(shown)} and HEAD have no merge base`, HISTORY_INSTEAD);
     return null;
@@ -469,7 +491,7 @@ async function selftest(rt, plan) {
 async function runChecks(rt, plan, base) {
   /** @type {Promise<string[]> | null} */
   let listed = null;
-  const files = () => (listed ??= gitStep(() => listFiles(rt.root), 'listing the files of the tree'));
+  const files = () => (listed ??= gitStep(() => listFiles(rt.root), 'listing the files of the tree', rt.notice, rt.root));
   const groups = [...plan.groups];
   const settled = await Promise.allSettled(groups.map(async ([name, guardrails]) => {
     const check = /** @type {Check} */ (CHECKS[name]);
@@ -529,10 +551,15 @@ function reportOnly(only) {
 }
 
 /**
- * @param {{ head: string | null, base: string | null, digest: string, mode: 'all' | 'only', only: string[], planned: Guardrail[], unknown: Iterable<string>, today: string, classification: Classification, versions: Record<string, string>, diagnostics: string[], exitCode: 0 | 1 | 2 }} r
+ * The report. Its diagnostics are already shown without the roots of the run; the versions of the
+ * engines are shown so here. No text of a finding is changed.
+ * @param {{ head: string | null, base: string | null, digest: string, mode: 'all' | 'only', only: string[], planned: Guardrail[], unknown: Iterable<string>, today: string, classification: Classification, versions: Record<string, string>, diagnostics: string[], exitCode: 0 | 1 | 2, show: (text: string) => string }} r
  * @returns {Record<string, unknown>}
  */
 function reportOf(r) {
+  /** @type {Record<string, string>} */
+  const versions = {};
+  for (const [name, version] of Object.entries(r.versions)) versions[name] = r.show(version);
   return buildReport({
     command: 'check',
     version: VERSION,
@@ -544,7 +571,7 @@ function reportOf(r) {
     unknown: [...r.unknown],
     today: r.today,
     classification: r.classification,
-    engine_versions: r.versions,
+    engine_versions: versions,
     diagnostics: r.diagnostics,
     policy: null,
     exit_code: r.exitCode,
@@ -622,14 +649,21 @@ async function pipeline(options, command) {
   const inner = options.run ?? processRun;
   const only = options.only ?? null;
   const mode = only === null ? 'all' : 'only';
-  /** @type {string[]} */
+  /** @type {string[][]} */
   const notes = [];
-  /** @param {string} line */
-  const notice = (line) => {
-    const one = escapeLine(String(line));
-    notes.push(one);
-    options.notice?.(one);
+  /** @param {readonly string[]} lines */
+  const group = (lines) => {
+    const escaped = lines.map((l) => escapeLine(String(l)));
+    notes.push(escaped);
+    for (const one of escaped) options.notice?.(one);
   };
+  const labels = options.paths ?? [];
+  const notice = noticeSink((/** @type {string} */ line) => group([line]), { group, labels });
+  const pairs = rootLabels([root], labels);
+  /** @param {string} text @returns {string} the text without the root of the run and the paths that the caller labels */
+  const show = (text) => withoutPaths(text, pairs);
+  /** @param {Iterable<string>} lines @returns {string[]} */
+  const shownSorted = (lines) => sorted([...lines].map(show));
   const head = await headCommit(root);
 
   /** @type {Model | null} */
@@ -637,7 +671,7 @@ async function pipeline(options, command) {
   /** @type {string[]} */
   let diagnostics;
   try {
-    model = await loadModel(root, { today });
+    model = await loadModel(root, { today, notice });
     diagnostics = model.diagnostics;
   } catch (err) {
     if (!(err instanceof ToolError)) throw err;
@@ -650,7 +684,7 @@ async function pipeline(options, command) {
    * @returns {CheckRun}
    */
   const stop = (lines, more = {}) => {
-    const problems = sorted(lines);
+    const problems = shownSorted(lines);
     const planned = more.planned ?? [];
     const report = reportOf({
       head,
@@ -665,8 +699,9 @@ async function pipeline(options, command) {
       versions: {},
       diagnostics: problems,
       exitCode: 2,
+      show,
     });
-    return { exitCode: 2, stdout: problems, stderr: [...sorted(notes), closingLine(2, { diagnostics: problems.length, planned: 0, classification: EMPTY })], report, model };
+    return { exitCode: 2, stdout: problems, stderr: [...noticeOrder(notes), closingLine(2, { diagnostics: problems.length, planned: 0, classification: EMPTY })], report, model };
   };
   if (model === null || diagnostics.length > 0) return stop(diagnostics);
   const loaded = model;
@@ -694,7 +729,7 @@ async function pipeline(options, command) {
   /** @type {Map<string, string>} */
   let before;
   try {
-    before = await gitStep(() => statusSnapshot(root), 'taking the status of the tree');
+    before = await gitStep(() => statusSnapshot(root), 'taking the status of the tree', notice, root);
   } catch (err) {
     if (!(err instanceof ToolError)) throw err;
     return stop([err.line], { planned: plan.guardrails, base });
@@ -743,7 +778,7 @@ async function pipeline(options, command) {
   }
 
   try {
-    const after = await gitStep(() => statusSnapshot(root), 'taking the status of the tree');
+    const after = await gitStep(() => statusSnapshot(root), 'taking the status of the tree', notice, root);
     const changed = snapshotDiff(before, after);
     if (changed.length > 0) problems.push(wroteLine(changed, starters));
   } catch (err) {
@@ -752,11 +787,11 @@ async function pipeline(options, command) {
   }
 
   if (command === 'selftest') {
-    const lines = sorted(problems);
+    const lines = shownSorted(problems);
     const exitCode = lines.length > 0 ? 2 : 0;
     const engines = plan.guardrails.filter((g) => g.kind === 'engine').length;
     const closing = exitCode === 2 ? closingLine(2, { diagnostics: lines.length, planned: 0, classification: EMPTY }) : `square2: selftest ok (${engines} engine guardrails fired on their bad fixtures and not on their good ones)`;
-    return { exitCode, stdout: lines, stderr: [...sorted(notes), closing], report: {}, model: loaded };
+    return { exitCode, stdout: lines, stderr: [...noticeOrder(notes), closing], report: {}, model: loaded };
   }
 
   const unknown = new Set([...outcomes.flatMap((o) => o.unknown), ...failed]);
@@ -787,14 +822,14 @@ async function pipeline(options, command) {
   }
   for (const x of classification.expired) notice(`notice: exception ${x.id} of ${x.guardrail} expired on ${x.expires_at}, so it covers nothing`);
 
-  const lines = sorted(problems);
+  const lines = shownSorted(problems);
   const exitCode = decide({ diagnostics: lines, unknown, classification });
   const out = outputLines(classification);
-  const report = reportOf({ head, base, digest: loaded.digest, mode: plan.mode, only: plan.only, planned: plan.guardrails, unknown, today, classification, versions, diagnostics: lines, exitCode });
+  const report = reportOf({ head, base, digest: loaded.digest, mode: plan.mode, only: plan.only, planned: plan.guardrails, unknown, today, classification, versions, diagnostics: lines, exitCode, show });
   return {
     exitCode,
     stdout: ordered([...lines, ...out.stdout]),
-    stderr: [...ordered([...sorted(notes), ...out.stderr]), closingLine(exitCode, { diagnostics: lines.length, planned: plan.guardrails.length, classification })],
+    stderr: [...noticeOrder(notes, out.stderr), closingLine(exitCode, { diagnostics: lines.length, planned: plan.guardrails.length, classification })],
     report,
     model: loaded,
   };

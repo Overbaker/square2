@@ -7,6 +7,7 @@ import { convertedLineEnds, executable, GitError, isRegularFile, listIndex, quot
 import { globCanMatchBelow, globExamples, matchAny } from '../../base/glob.mjs';
 import { generationOrder } from '../../model/architecture.mjs';
 import { trackedProblem } from '../../model/proof.mjs';
+import { NOTICE_WIDTH, gitFailure, noticeGroup, noticeLines } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').CheckContext} CheckContext */
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
@@ -22,8 +23,6 @@ const MANIFEST = '.square2/architecture.json';
 
 /** The time limit of a generator whose registry sets none, in seconds. */
 export const DEFAULT_TIMEOUT_S = 900;
-
-const STDERR_LINES = 20;
 
 const CHUNK = 1024 * 1024;
 
@@ -76,13 +75,15 @@ function systemCode(err) {
 /**
  * @template T
  * @param {Promise<T>} promise
+ * @param {(line: string) => void} notice gets the lines that a failed git command printed
+ * @param {string} root
  * @returns {Promise<T>} the result; a failing git command becomes S2-TOOL
  */
-async function viaGit(promise) {
+async function viaGit(promise, notice, root) {
   try {
     return await promise;
   } catch (err) {
-    if (err instanceof GitError) throw toolError(`git failed while the registries were read: ${err.message}`, 'make git work in this repository (git status must succeed), then run again');
+    if (err instanceof GitError) throw gitFailure(err, 'the registries were read', 'make git work in this repository (git status must succeed), then run again', notice, [root]);
     throw err;
   }
 }
@@ -100,16 +101,22 @@ function orderOf(registries) {
   }
 }
 
-/** The most characters of one line of standard error that a notice carries. */
-export const NOTICE_LINE_LIMIT = 500;
+/** The most characters of one line of a program that a notice carries. */
+export const NOTICE_LINE_LIMIT = NOTICE_WIDTH;
 
 /**
- * @param {string} text
- * @returns {string[]} the last non-empty lines, each as it is, cut to NOTICE_LINE_LIMIT characters with a mark
+ * The notice lines of a command of a registry: those of its standard error, else of its standard
+ * output; the output directory is shown as `<out>`.
+ * @param {{ stdout?: string, stderr?: string }} result
+ * @param {string} root
+ * @param {string} out
+ * @returns {string[]}
  */
-function stderrLines(text) {
-  return text.split(/\r?\n/).filter((l) => l.trim() !== '').slice(-STDERR_LINES)
-    .map((l) => (l.length > NOTICE_LINE_LIMIT ? `${l.slice(0, NOTICE_LINE_LIMIT)} [cut at ${NOTICE_LINE_LIMIT} characters]` : l));
+function outputLines(result, root, out) {
+  const labels = /** @type {[string, string][]} */ (out === root ? [] : [[out, '<out>']]);
+  const errors = noticeLines(typeof result.stderr === 'string' ? result.stderr : '', [root], labels);
+  const lines = errors.length > 0 ? errors : noticeLines(typeof result.stdout === 'string' ? result.stdout : '', [root], labels);
+  return lines;
 }
 
 /**
@@ -131,9 +138,9 @@ async function runCommand(run, argv, { root, out, timeoutS, what }) {
     if (code === null) throw err;
     return { why: `cannot start (${code})`, command, stderr: [], timedOut: false, what, timeoutS };
   }
-  const stderr = stderrLines(result.stderr);
+  if (result.timedOut !== true && result.code === 0) return null;
+  const stderr = outputLines(result, root, out);
   if (result.timedOut === true) return { why: 'stopped at its time limit', command, stderr, timedOut: true, what, timeoutS };
-  if (result.code === 0) return null;
   const why = result.code === null ? `stopped by ${result.signal ?? 'a signal'}` : `exited ${result.code}`;
   return { why, command, stderr, timedOut: false, what, timeoutS };
 }
@@ -563,10 +570,11 @@ async function regenerate(ctx, root, order, base) {
  * @param {string} root
  * @param {readonly Registry[]} registries
  * @param {Index} index
+ * @param {(line: string) => void} notice
  */
-async function refuseConvertedLineEnds(root, registries, index) {
+async function refuseConvertedLineEnds(root, registries, index, notice) {
   const owned = [...index.keys()].filter((p) => owners(registries, p).length > 0).sort();
-  const converted = await viaGit(convertedLineEnds(root, owned.map((p) => `:(literal)${p}`)));
+  const converted = await viaGit(convertedLineEnds(root, owned.map((p) => `:(literal)${p}`)), notice, root);
   if (converted.length === 0) return;
   const first = /** @type {string} */ (converted[0]);
   const more = converted.length > 1 ? ` (and ${converted.length - 1} more registry output(s))` : '';
@@ -618,8 +626,8 @@ async function checkRegistries(ctx, m) {
   if (m.registries.length === 0) return [];
   const root = resolve(ctx.root);
   const order = orderOf(m.registries);
-  const index = await viaGit(listIndex(root));
-  await refuseConvertedLineEnds(root, order, index);
+  const index = await viaGit(listIndex(root), ctx.notice, root);
+  await refuseConvertedLineEnds(root, order, index, ctx.notice);
   const files = await ctx.files();
   const generate = generateCommand(ctx.model);
   const base = baseDirectory(root);
@@ -639,7 +647,7 @@ async function checkRegistries(ctx, m) {
       }
       findings.push(...o.writes);
       if (o.status === 'failed') {
-        for (const l of o.failure.stderr) ctx.notice(`registry ${r.id}: ${l}`);
+        noticeGroup(ctx.notice, o.failure.stderr.map((l) => `registry ${r.id}: ${l}`));
         findings.push({
           guardrail: REGISTRY_ID,
           path: MANIFEST,
@@ -837,7 +845,7 @@ export async function generateRegistries({ root, model, run, notice }) {
   if (registries.length === 0) return { problems: [], status: [] };
   root = resolve(root);
   const order = orderOf(registries);
-  const status = () => viaGit(shortStatus(root, (p) => owners(registries, p).length > 0));
+  const status = () => viaGit(shortStatus(root, (p) => owners(registries, p).length > 0), notice, root);
   const generate = generateCommand(model);
   const intoGit = order.find((r) => r.outputs.some(namesGitDirectory));
   if (intoGit) {
@@ -847,7 +855,7 @@ export async function generateRegistries({ root, model, run, notice }) {
       status: await status(),
     };
   }
-  const index = await viaGit(listIndex(root));
+  const index = await viaGit(listIndex(root), notice, root);
   const found = linkOnTheWay(root, order, index);
   if (found !== undefined) {
     const linked = found.path;
@@ -869,7 +877,7 @@ export async function generateRegistries({ root, model, run, notice }) {
   for (const r of order) {
     const failed = await runRegistry(run, r, root, root);
     if (failed) {
-      for (const l of failed.stderr) notice(`registry ${r.id}: ${l}`);
+      noticeGroup(notice, failed.stderr.map((l) => `registry ${r.id}: ${l}`));
       const t = failed.timedOut
         ? timeLimitText(r, failed)
         : { message: `registry ${r.id}: the generator failed (${failed.why}); later registries were not run`, instead: `fix the cause and run ${failed.command}, then ${generate} again` };

@@ -134,7 +134,11 @@ test('TypeScript solutions: tsc reads them; references must name a project tscon
   assert.ok(found.includes('[ARCH-TSCONFIG] tsconfig.json references packages/pkg-a/package.json, which is not a listed project tsconfig.json'), found.join('\n'));
   repo.put('tsconfig.json', '{ "files": [], "references": [{ "path": "packages/pkg-a/nonexistent.json" }] }\n');
   found = await tsconfigFindings();
-  assert.ok(found.some((l) => l.startsWith('[ARCH-TSCONFIG] tsconfig.json cannot list the solution graph:') && l.includes('packages/pkg-a/nonexistent.json')), found.join('\n'));
+  assert.ok(found.some((l) => l.startsWith('[ARCH-TSCONFIG] tsconfig.json cannot list the solution graph: tsc -b --dry --verbose --pretty false --locale en tsconfig.json exited ') && !l.includes('nonexistent.json')), found.join('\n'));
+  const told = await checkContext(repo, { ids: ['ARCH-TSCONFIG'] });
+  await units.check(told);
+  assert.ok(told.notices.some((n) => n.startsWith('tsc -b --dry --verbose --pretty false --locale en tsconfig.json: ') && n.includes("'./packages/pkg-a/nonexistent.json'")), told.notices.join('\n'));
+  assert.ok(!told.notices.some((n) => n.includes(repo.root)), told.notices.join('\n'));
   repo.put('tsconfig.json', '{ "files": ["solution.ts"], "references": [] }\n');
   repo.put('solution.ts', 'export {};\n');
   repo.put('tsconfig.tools.json', '{ "files": [], "references": [{ "path": "tools/app" }] }\n');
@@ -253,12 +257,12 @@ test('a missing, failing, stopped or unreadable pnpm, uv or tsc is S2-TOOL', { s
   /** @type {Array<[string, string, Error | import('../../src/base/process.mjs').RunResult, RegExp]>} */
   const cases = [
     ['ARCH-UNIT', 'pnpm', spawnError(), /^cannot run pnpm ls -r --depth -1 --json: pnpm is not installed$/],
-    ['ARCH-UNIT', 'pnpm', { code: 1, signal: null, stdout: '', stderr: 'ERR_PNPM_BROKEN something broke\n' }, /exited 1: ERR_PNPM_BROKEN something broke$/],
+    ['ARCH-UNIT', 'pnpm', { code: 1, signal: null, stdout: '', stderr: 'ERR_PNPM_BROKEN something broke\n' }, /exited 1$/],
     ['ARCH-UNIT', 'pnpm', { code: null, signal: 'SIGTERM', stdout: '', stderr: '' }, /was stopped by SIGTERM \(the time limit is 120 s\)$/],
     ['ARCH-UNIT', 'pnpm', { code: 0, signal: null, stdout: 'not json', stderr: '' }, /^pnpm printed no JSON list of projects/],
     ['ARCH-UNIT', 'pnpm', spawnError('EACCES'), /could not run/],
     ['ARCH-UNIT', 'uv', spawnError(), /^cannot run uv workspace list --paths: uv is not installed$/],
-    ['ARCH-UNIT', 'uv', { code: 2, signal: null, stdout: '', stderr: 'error: no workspace\n' }, /^cannot list the uv workspace in \.: uv workspace list --paths exited 2: error: no workspace$/],
+    ['ARCH-UNIT', 'uv', { code: 2, signal: null, stdout: '', stderr: 'error: no workspace\n' }, /^cannot list the uv workspace in \.: uv workspace list --paths exited 2$/],
     ['ARCH-UNIT', 'uv', { code: 0, signal: null, stdout: '/nowhere/else\n', stderr: '' }, /^uv reported "\/nowhere\/else"/],
     ['ARCH-TSCONFIG', 'tsc', spawnError(), /tsc is not installed$/],
     ['ARCH-TSCONFIG', 'tsc', { code: null, signal: 'SIGKILL', stdout: '', stderr: '' }, /was stopped by SIGKILL/],
@@ -270,6 +274,14 @@ test('a missing, failing, stopped or unreadable pnpm, uv or tsc is S2-TOOL', { s
     const ctx = await checkContext(repo, { ids: [id], run: failingRun(tool, outcome, calls) });
     await assert.rejects(units.check(ctx), toolError('S2-TOOL', message), `${tool} ${JSON.stringify(outcome)}`);
     assert.ok(calls.some((c) => c.argv[0]?.endsWith(tool)), `${tool} was started`);
+  }
+  for (const [tool, outcome, notices] of /** @type {Array<[string, import('../../src/base/process.mjs').RunResult, string[]]>} */ ([
+    ['pnpm', { code: 1, signal: null, stdout: '', stderr: 'ERR_PNPM_BROKEN something broke\n' }, ['pnpm ls -r --depth -1 --json: ERR_PNPM_BROKEN something broke']],
+    ['uv', { code: 2, signal: null, stdout: '', stderr: 'error: no workspace\n' }, ['uv workspace list --paths: error: no workspace']],
+  ])) {
+    const told = await checkContext(repo, { ids: ['ARCH-UNIT'], run: failingRun(tool, outcome, []) });
+    await assert.rejects(units.check(told), toolError('S2-TOOL'));
+    assert.deepEqual(told.notices, notices);
   }
   /** @type {import('../support/repo-fixture.mjs').Call[]} */
   const both = [];

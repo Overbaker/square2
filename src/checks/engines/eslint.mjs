@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { globExamples } from '../../base/glob.mjs';
 import { mapConcurrent } from '../../base/process.mjs';
-import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, nodeBin, optionsOf, readSource, relativeToRoot, ruleSelector, start, toolVersion } from '../engine-util.mjs';
+import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, nodeBin, noticeProgram, optionsOf, readSource, relativeToRoot, ruleSelector, start, toolVersion } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').Guardrail} Guardrail */
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
@@ -22,17 +22,18 @@ const SHAPE_INSTEAD = 'check the eslint version and formatter';
  * parse is `S2-ENGINE-FAILED`.
  * @param {unknown} doc
  * @param {(filePath: string) => string} name how a diagnostic names a file
+ * @param {(message: string, instead: string) => import('../../base/diagnostics.mjs').ToolError} [unreadable] the error of output that cannot be read
  * @returns {any[]}
  */
-function readResults(doc, name) {
-  if (!Array.isArray(doc)) throw engineFailed('eslint JSON is not a list of results', SHAPE_INSTEAD);
+function readResults(doc, name, unreadable = engineFailed) {
+  if (!Array.isArray(doc)) throw unreadable('eslint JSON is not a list of results', SHAPE_INSTEAD);
   for (const file of doc) {
     if (!file || typeof file !== 'object' || Array.isArray(file) || typeof file.filePath !== 'string' || !Array.isArray(file.messages)) {
-      throw engineFailed('eslint printed a result without filePath and a list of messages', SHAPE_INSTEAD);
+      throw unreadable('eslint printed a result without filePath and a list of messages', SHAPE_INSTEAD);
     }
     for (const m of file.messages) {
       if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.message !== 'string' || !(typeof m.ruleId === 'string' || m.ruleId === null || m.ruleId === undefined)) {
-        throw engineFailed(`eslint printed a message for ${name(file.filePath)} that cannot be read`, SHAPE_INSTEAD);
+        throw unreadable(`eslint printed a message for ${name(file.filePath)} that cannot be read`, SHAPE_INSTEAD);
       }
       if (m.fatal === true) {
         throw engineFailed(`eslint could not parse ${name(file.filePath)}: ${m.message}`, 'fix the syntax error of the file, or the parser settings of the ESLint config');
@@ -184,27 +185,38 @@ function mapResults(results, target, toRel, excludes, name) {
 }
 
 /**
- * @param {string} stdout
+ * The results of one start of ESLint; output that is no JSON or cannot be read is `S2-ENGINE-FAILED`,
+ * with the last lines of ESLint as notices.
+ * @param {{ code: number, stdout: string, stderr: string }} res
  * @param {(filePath: string) => string} name how a diagnostic names a file
+ * @param {(line: string) => void} notice
+ * @param {readonly string[]} roots
  * @returns {any[]}
  */
-function parseResults(stdout, name) {
+function parseResults(res, name, notice, roots) {
+  /** @param {string} message @param {string} instead */
+  const unreadable = (message, instead) => {
+    noticeProgram(notice, 'eslint', res, roots);
+    return engineFailed(message, instead);
+  };
   let doc;
   try {
-    doc = JSON.parse(stdout);
+    doc = JSON.parse(res.stdout);
   } catch {
-    throw engineFailed(NOT_JSON, NOT_JSON_INSTEAD);
+    throw unreadable(res.code === 0 ? NOT_JSON : `${NOT_JSON} (it exited ${res.code})`, NOT_JSON_INSTEAD);
   }
-  return readResults(doc, name);
+  return readResults(doc, name, unreadable);
 }
 
 /**
- * @param {{ code: number, stderr: string }} res
+ * @param {{ code: number, stdout: string, stderr: string }} res
+ * @param {(line: string) => void} notice
+ * @param {readonly string[]} roots
  */
-function exitOk(res) {
+function exitOk(res, notice, roots) {
   if (res.code !== 0 && res.code !== 1) {
-    const why = res.stderr.trim().split('\n').filter((l) => l.trim() !== '')[0] ?? '';
-    throw engineFailed(`eslint exited ${res.code}: ${why.trim()}`, 'run eslint on its own and fix the configuration error');
+    noticeProgram(notice, 'eslint', res, roots);
+    throw engineFailed(`eslint exited ${res.code}`, 'run eslint on its own and fix the configuration error that its notices show');
   }
 }
 
@@ -223,7 +235,9 @@ async function checkMany(context, given) {
   const excludes = excludesOf(ctx.model);
   const bin = nodeBin(ctx, 'eslint', 'eslint');
   const config = configFile(ctx);
-  const version = await toolVersion(ctx.run, bin, repoRoot);
+  /** @param {string} root */
+  const how = (root) => ({ label: 'eslint', notice: ctx.notice, roots: [repoRoot, root] });
+  const version = await toolVersion(ctx.run, bin, repoRoot, how(repoRoot));
   const flags = ['--format', 'json', '--no-warn-ignored', '--config', config];
   /** @type {RawFinding[][]} */
   const found = targets.map(() => []);
@@ -244,9 +258,9 @@ async function checkMany(context, given) {
     }
     const outs = await mapConcurrent(jobs, async ({ t, rel, virtualRel }) => {
       const virtual = join(repoRoot, virtualRel);
-      const res = await start(ctx.run, [...bin, ...flags, '--no-ignore', '--stdin', '--stdin-filename', virtual], { cwd: repoRoot, input: readSource(targets[t].root, rel) });
-      exitOk(res);
-      return { t, rel, virtual, virtualRel, results: parseResults(res.stdout, () => rel) };
+      const res = await start(ctx.run, [...bin, ...flags, '--no-ignore', '--stdin', '--stdin-filename', virtual], { cwd: repoRoot, input: readSource(targets[t].root, rel) }, how(targets[t].root));
+      exitOk(res, ctx.notice, [repoRoot, targets[t].root]);
+      return { t, rel, virtual, virtualRel, results: parseResults(res, () => rel, ctx.notice, [repoRoot, targets[t].root]) };
     });
     for (const o of outs) {
       const mapped = mapResults(o.results, targets[o.t], (fp) => (fp === o.virtual || relativeToRoot(repoRoot, fp) === o.virtualRel ? o.virtualRel : null), excludes, () => o.rel);
@@ -258,9 +272,9 @@ async function checkMany(context, given) {
     const selectors = target.guardrails.map((g) => ruleSelector(g, excludes));
     const files = (await target.files()).filter((p) => LINTABLE.test(p) && selectors.some((s) => s(p)));
     for (let i = 0; i < files.length; i += BATCH) {
-      const res = await start(ctx.run, [...bin, ...flags, '--', ...files.slice(i, i + BATCH).map((p) => join(target.root, p))], { cwd: target.root });
-      exitOk(res);
-      found[t].push(...mapResults(parseResults(res.stdout, (fp) => relativeToRoot(target.root, fp)), target, (fp) => relativeToRoot(target.root, fp), excludes));
+      const res = await start(ctx.run, [...bin, ...flags, '--', ...files.slice(i, i + BATCH).map((p) => join(target.root, p))], { cwd: target.root }, how(target.root));
+      exitOk(res, ctx.notice, [repoRoot, target.root]);
+      found[t].push(...mapResults(parseResults(res, (fp) => relativeToRoot(target.root, fp), ctx.notice, [repoRoot, target.root]), target, (fp) => relativeToRoot(target.root, fp), excludes));
     }
   }
   return found.map((findings) => ({ findings, version, unknown: [] }));

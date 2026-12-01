@@ -1,0 +1,262 @@
+# square² judge: a pull request cannot weaken the checks that judge it. The judge compares the model,
+# the evidence and the protected files of the base with the result of merging the head into the
+# base, as git objects, and asks for an approval that is already in the base
+# (`square2 judge --base <sha> --head <sha>`). Exit 0 passes, 1 is a change without an approval at
+# the base (the lines name each change and the digest to approve), 2 means the judge cannot judge.
+#
+# Both jobs run the copy of the tool that the base holds: they extract its vendored directory from
+# the base commit with `git archive` into a temporary directory and run that copy, so a pull request
+# that replaces the tool is judged by the tool it replaces. Neither job checks out the head: the base
+# and the head are fetched as git objects, and nothing of the head is run.
+#
+# CONSUMER: keep ONE of the two jobs, with its event, and delete the other:
+# - `judge` (event pull_request_target): for a private repository whose default branch is the
+#   integration branch. GitHub takes this workflow file from the default branch, so a pull request
+#   cannot change or remove its judge. This is the strong job.
+# - `judge-pr` (event pull_request): for a repository where pull_request_target is not available
+#   (a public repository, where GitHub blocks it by default). It is weaker: GitHub takes this
+#   workflow file from the pull request, so a pull request can change or remove this job.
+# Make the job you keep a required status check of the integration branch once it has reported on
+# a pull request: a required check that never runs blocks the merge.
+#
+# Adoption: a base without .square2, or with a .square2 directory without policy.json, has nothing
+# to weaken and no tool to run; the job prints one line [S2-ADOPTION] and passes. The job `judge`
+# runs only on pull requests opened after this file is on the default branch: land this file first,
+# in a pull request of its own (the job does not run on it), then the adoption, on which it prints
+# [S2-ADOPTION]. The job `judge-pr` runs on the adoption pull request itself.
+name: square2-judge
+
+on:
+  pull_request_target:
+    branches:
+      - main # CONSUMER: your integration branch, the default branch of the repository
+  pull_request:
+    branches:
+      - main # CONSUMER: your integration branch
+
+permissions: {}
+
+jobs:
+  # The strong job. Its token reads the repository and nothing else; it runs no code of the head.
+  judge:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    concurrency:
+      group: square2-judge-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      # The token goes to git through the environment of this step only; it is written to no file.
+      - name: fetch the base and the head as objects
+        env:
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          git init --quiet square2-objects
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -C square2-objects fetch --quiet --no-tags "$SERVER_URL/$REPOSITORY" "$BASE" "$HEAD"
+          git -C square2-objects cat-file -e "$BASE^{commit}"
+          git -C square2-objects cat-file -e "$HEAD^{commit}"
+      # A base without .square2/policy.json has nothing to weaken and no tool to run: an adoption.
+      - name: look for the model of the base
+        id: model
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          dir="$(git -C square2-objects ls-tree "$BASE" -- .square2)"
+          policy="$(git -C square2-objects ls-tree "$BASE" -- .square2/policy.json)"
+          found=false
+          case "$dir" in
+            "") ;;
+            "040000 tree "*)
+              case "$policy" in
+                "") ;;
+                "100644 blob "* | "100755 blob "*) found=true ;;
+                *)
+                  echo "::error::square2 judge cannot judge this pull request: .square2/policy.json of the base is no regular file"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "::error::square2 judge cannot judge this pull request: .square2 of the base is no directory"
+              exit 1
+              ;;
+          esac
+          if [ "$found" = true ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "[S2-ADOPTION] the base has no .square2/policy.json: nothing to weaken and no tool to run"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: extract the tool of the base
+        if: steps.model.outputs.found == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          VENDORED: tools/square2 # CONSUMER: the vendored_path of .square2/policy.json
+        shell: bash
+        run: |
+          tool="$RUNNER_TEMP/square2-base"
+          found="$(git -C square2-objects ls-tree --name-only "$BASE" -- "$VENDORED/bin/square2.mjs")"
+          if [ -z "$found" ]; then
+            echo "::error::square2 judge cannot judge this pull request: the base holds .square2/policy.json but no tool at $VENDORED"
+            exit 1
+          fi
+          rm -rf "$tool"
+          mkdir -p "$tool"
+          git -C square2-objects archive --format=tar "$BASE" "$VENDORED" | tar -x -C "$tool"
+          test -f "$tool/$VENDORED/bin/square2.mjs"
+      - name: square2 judge
+        if: steps.model.outputs.found == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          VENDORED: tools/square2 # CONSUMER: the vendored_path of .square2/policy.json
+        run: |
+          set +e
+          node "$RUNNER_TEMP/square2-base/$VENDORED/bin/square2.mjs" judge --base "$BASE" --head "$HEAD" --report "$RUNNER_TEMP/square2-judge-report.json" --root square2-objects
+          code=$?
+          set -e
+          case "$code" in
+            0) ;;
+            1)
+              echo "::error::square2 judge: a change without an approval at the base (the lines above name it)"
+              exit 1
+              ;;
+            *)
+              echo "::error::square2 judge cannot judge this pull request (exit $code; the lines above say why)"
+              exit 1
+              ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: square2-judge-report
+          path: ${{ runner.temp }}/square2-judge-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The weaker job, for a repository without pull_request_target: the same steps, but its workflow
+  # file comes from the pull request.
+  judge-pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    concurrency:
+      group: square2-judge-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: fetch the base and the head as objects
+        env:
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          git init --quiet square2-objects
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -C square2-objects fetch --quiet --no-tags "$SERVER_URL/$REPOSITORY" "$BASE" "$HEAD"
+          git -C square2-objects cat-file -e "$BASE^{commit}"
+          git -C square2-objects cat-file -e "$HEAD^{commit}"
+      # A base without .square2/policy.json has nothing to weaken and no tool to run: an adoption.
+      - name: look for the model of the base
+        id: model
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          dir="$(git -C square2-objects ls-tree "$BASE" -- .square2)"
+          policy="$(git -C square2-objects ls-tree "$BASE" -- .square2/policy.json)"
+          found=false
+          case "$dir" in
+            "") ;;
+            "040000 tree "*)
+              case "$policy" in
+                "") ;;
+                "100644 blob "* | "100755 blob "*) found=true ;;
+                *)
+                  echo "::error::square2 judge cannot judge this pull request: .square2/policy.json of the base is no regular file"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "::error::square2 judge cannot judge this pull request: .square2 of the base is no directory"
+              exit 1
+              ;;
+          esac
+          if [ "$found" = true ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "[S2-ADOPTION] the base has no .square2/policy.json: nothing to weaken and no tool to run"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: extract the tool of the base
+        if: steps.model.outputs.found == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          VENDORED: tools/square2 # CONSUMER: the vendored_path of .square2/policy.json
+        shell: bash
+        run: |
+          tool="$RUNNER_TEMP/square2-base"
+          found="$(git -C square2-objects ls-tree --name-only "$BASE" -- "$VENDORED/bin/square2.mjs")"
+          if [ -z "$found" ]; then
+            echo "::error::square2 judge cannot judge this pull request: the base holds .square2/policy.json but no tool at $VENDORED"
+            exit 1
+          fi
+          rm -rf "$tool"
+          mkdir -p "$tool"
+          git -C square2-objects archive --format=tar "$BASE" "$VENDORED" | tar -x -C "$tool"
+          test -f "$tool/$VENDORED/bin/square2.mjs"
+      - name: square2 judge
+        if: steps.model.outputs.found == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          VENDORED: tools/square2 # CONSUMER: the vendored_path of .square2/policy.json
+        run: |
+          set +e
+          node "$RUNNER_TEMP/square2-base/$VENDORED/bin/square2.mjs" judge --base "$BASE" --head "$HEAD" --report "$RUNNER_TEMP/square2-judge-report.json" --root square2-objects
+          code=$?
+          set -e
+          case "$code" in
+            0) ;;
+            1)
+              echo "::error::square2 judge: a change without an approval at the base (the lines above name it)"
+              exit 1
+              ;;
+            *)
+              echo "::error::square2 judge cannot judge this pull request (exit $code; the lines above say why)"
+              exit 1
+              ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: square2-judge-report
+          path: ${{ runner.temp }}/square2-judge-report.json
+          if-no-files-found: ignore
+          retention-days: 7

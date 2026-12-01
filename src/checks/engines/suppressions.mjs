@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { absoluteContext, absoluteTargets, engineFailed, engineMissing, errorLine, excludesOf, newToken, readSource, ruleSelector, start, tokenLine } from '../engine-util.mjs';
+import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, newToken, noticeProgram, readSource, ruleSelector, start, tokenLine } from '../engine-util.mjs';
 
 /**
  * @typedef {object} Comment
@@ -403,10 +403,19 @@ function isSuppression(s) {
 async function lexScripts(ctx, base, files, name) {
   const token = newToken();
   const argv = [process.execPath, '--input-type=module', '--eval', LEXER, '--', token, import.meta.url, base, ...typescriptDirs(ctx.model.root)];
-  const res = await start(ctx.run, argv, { cwd: ctx.model.root, input: JSON.stringify(files) }, { label: LEXER_LABEL });
-  if (res.code !== 0) throw engineFailed(`${LEXER_LABEL} failed: ${errorLine(res.stderr) || `it exited ${res.code}`}`, LEXER_INSTEAD);
+  const roots = [ctx.model.root, base];
+  const res = await start(ctx.run, argv, { cwd: ctx.model.root, input: JSON.stringify(files) }, { label: LEXER_LABEL, notice: ctx.notice, roots });
+  /** @param {string} what */
+  const unreadable = (what) => {
+    noticeProgram(ctx.notice, LEXER_LABEL, res, roots);
+    return engineFailed(`${LEXER_LABEL} ${what}`, LEXER_INSTEAD);
+  };
+  if (res.code !== 0) {
+    noticeProgram(ctx.notice, LEXER_LABEL, res, roots);
+    throw engineFailed(`${LEXER_LABEL} failed: it exited ${res.code}`, `${LEXER_INSTEAD}; its notices show the error`);
+  }
   const line = tokenLine(res.stdout, token);
-  if (line === null) throw engineFailed(`${LEXER_LABEL} printed no result`, LEXER_INSTEAD);
+  if (line === null) throw unreadable('printed no result');
   /** @type {any} */
   let doc = null;
   try {
@@ -414,14 +423,14 @@ async function lexScripts(ctx, base, files, name) {
   } catch {
     doc = null;
   }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw engineFailed(`${LEXER_LABEL} printed unreadable output`, LEXER_INSTEAD);
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw unreadable('printed unreadable output');
   if (doc.error && typeof doc.error === 'object' && typeof doc.error.path === 'string') {
     throw engineFailed(`${LEXER_LABEL} cannot read ${name(doc.error.path)}: ${String(doc.error.reason)}`, 'make the file readable or exclude it from the scope of the guardrail');
   }
   if (doc.typescript === null) throw typescriptMissing();
   const ok = typeof doc.typescript === 'string' && Array.isArray(doc.files) && doc.files.length === files.length
     && doc.files.every((/** @type {unknown} */ list) => Array.isArray(list) && list.every(isSuppression));
-  if (!ok) throw engineFailed(`${LEXER_LABEL} printed unreadable output`, LEXER_INSTEAD);
+  if (!ok) throw unreadable('printed unreadable output');
   return { version: doc.typescript, files: doc.files };
 }
 

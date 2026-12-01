@@ -30,6 +30,8 @@ test('formatFinding gives the [ID] path[:line] message — Instead: fix line', (
 
 test('formatDiagnostic and escapeLine keep the behaviour of 0.1', () => {
   assert.equal(escapeLine('a\\b\n\r\t\u0001\u2028'), 'a\\\\b\\n\\r\\t\\u0001\\u2028');
+  assert.equal(escapeLine('a\u202eb\u2066c\u2069d\u061ce\u200ef\u200fg\u202a\u202d\u2067\u2068'), 'a\\u202eb\\u2066c\\u2069d\\u061ce\\u200ef\\u200fg\\u202a\\u202d\\u2067\\u2068');
+  assert.equal(escapeLine('\u200d\u2060 kept'), '\u200d\u2060 kept', 'joiners are no direction characters');
   assert.equal(formatDiagnostic('S2-USAGE', ' bad\nflag ', ''), '[S2-USAGE] bad\\nflag — Instead: -');
   assert.throws(() => formatDiagnostic('s2 usage', 'x', 'y'), TypeError);
   assert.throws(() => escapeLine(/** @type {any} */ (1)), TypeError);

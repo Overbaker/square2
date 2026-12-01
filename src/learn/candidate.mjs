@@ -144,7 +144,7 @@ export async function evaluateCandidate(options) {
     if (!(err instanceof ToolError)) throw err;
     return invalid([`candidate: ${err.line}`]);
   }
-  const model = await loadModel(options.root, { today: options.today });
+  const model = await loadModel(options.root, { today: options.today, notice: (line) => options.notice?.(line) });
   const existingIds = [...model.guardrails.map((g) => g.id), ...(options.existingIds ?? [])];
   const valid = validateCandidate(value, { existingIds, ...(given !== undefined ? { commit: given } : {}) });
   const name = /** @type {any} */ (value)?.id;

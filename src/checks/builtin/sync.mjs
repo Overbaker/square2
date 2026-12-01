@@ -8,6 +8,7 @@ import { GitError, isRegularFile, listIndex } from '../../base/git.mjs';
 import { matchAny } from '../../base/glob.mjs';
 import { isOsError } from '../../base/process.mjs';
 import { trackedProblem } from '../../model/proof.mjs';
+import { gitFailure } from '../engine-util.mjs';
 import { readLeadingLines, SCAN_LIMIT } from './generated.mjs';
 
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
@@ -243,9 +244,10 @@ function generateCommand(model) {
  * @param {string} root
  * @param {Model} model
  * @param {readonly string[]} files
+ * @param {(line: string) => void} notice gets the lines that a failed git command printed
  * @returns {Promise<{ findings: RawFinding[], fresh: { abs: string, bytes: Buffer } | null }>}
  */
-async function syncState(root, model, files) {
+async function syncState(root, model, files, notice) {
   const arch = model.architecture;
   if (!arch) throw new ToolError('S2-MODEL', `${MANIFEST} is missing, and guardrail ${SYNC_ID} needs it`, `add ${MANIFEST}, or move guardrail ${SYNC_ID} out of observe and enforce`);
   const target = /** @type {string | null | undefined} */ (model.policy.enforcement_file) ?? null;
@@ -261,7 +263,7 @@ async function syncState(root, model, files) {
   try {
     index = await listIndex(root);
   } catch (err) {
-    if (err instanceof GitError) throw new ToolError('S2-TOOL', `git failed while checking the enforcement block: ${err.message}`, 'make sure git works in this repository and run again');
+    if (err instanceof GitError) throw gitFailure(err, 'checking the enforcement block', 'make sure git works in this repository and run again', notice, [root]);
     throw err;
   }
   const problem = trackedProblem(root, index, target);
@@ -321,13 +323,13 @@ function replaceFile(abs, bytes, shown) {
 /**
  * Write the enforcement block of policy.enforcement_file when it differs from a fresh one. Only
  * the bytes between the two marker lines change; a marker problem of that file stops the write.
- * @param {{ root: string, model: Model, files: readonly string[] }} args
+ * @param {{ root: string, model: Model, files: readonly string[], notice: (line: string) => void }} args
  * @returns {Promise<{ changed: boolean, problems: string[] }>} problems: one finding line each
  */
-export async function writeEnforcementBlock({ root, model, files }) {
+export async function writeEnforcementBlock({ root, model, files, notice }) {
   root = resolve(root);
   if (!model.architecture && !model.policy.enforcement_file) return { changed: false, problems: [] };
-  const { findings, fresh } = await syncState(root, model, files);
+  const { findings, fresh } = await syncState(root, model, files, notice);
   const problems = findings.map((f) => formatFinding({ ...f, message: f.message ?? '', instead: f.instead ?? '' }));
   if (fresh) replaceFile(fresh.abs, fresh.bytes, String(model.policy.enforcement_file));
   return { changed: fresh !== null, problems };
@@ -339,7 +341,7 @@ export const check = {
   fixtures: false,
   async check(ctx) {
     if (!ctx.guardrails.some((g) => g.id === SYNC_ID)) return { findings: [], version: 'builtin', unknown: [] };
-    const { findings, fresh } = await syncState(ctx.root, ctx.model, await ctx.files());
+    const { findings, fresh } = await syncState(ctx.root, ctx.model, await ctx.files(), ctx.notice);
     const target = /** @type {string} */ (ctx.model.policy.enforcement_file);
     if (fresh) findings.push(finding(target, undefined, 'enforcement block is stale', 'has a stale enforcement block', `regenerate it with ${generateCommand(ctx.model)}`));
     return { findings, version: 'builtin', unknown: [] };

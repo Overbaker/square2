@@ -1,28 +1,41 @@
-# square² / 方方 (Overbaker/square2)
+# square² (方方)
 
-> Zero-dependency, repo-agnostic governance skeleton (Node.js ≥ 22, MIT) combining a **deterministic ratcheting quality gate** with **credential-isolated advisory cross-family AI code review**.
+> A tool that keeps the architecture rules of a repository true. Node.js 22 or later, no runtime
+> dependency, MIT. The rules are a JSON model in `.square2/`; `check` tests the work tree against
+> them; `judge` compares the model of a base with the result of merging a change and asks for an
+> approval at the base when a rule gets weaker; an advisory review by another model family turns
+> findings into issues.
 
-## Two Planes
+## Documents
 
-1. **Plane 1 — Deterministic Ratcheting Gate (`square2 check`)**:
-   - Self-tests every enabled rule against `.square2/fixtures/<id>/good/` and `bad/` before scanning.
-   - Runs pluggable engine adapters (`eslint`, `ruff`, `depcruise`, built-in `suppressions`, or custom JSON-lines `command`).
-   - Subtracts `.square2/baseline.json` and expiring `.square2/exceptions.yaml` (enforcing baseline ratchet & exception immutability against `--base <sha>`), reporting only new regressions with actionable `Instead:` fixes.
-2. **Plane 2 — Advisory Cross-Family AI Review (`square2 review`)**:
-   - Splits daily AI commit review into 3 credential-isolated steps: `prepare` (diff context + read-only archive), `run` (a model from a different family reviews a read-only copy with **no GitHub token**), and `validate` / `publish` (schema-validated non-blocking GitHub issues).
-   - Advisory by design: never blocks merges.
+- [README](README.md): what the tool is, in one page.
+- [Guide](docs/guide.md): adopt, add a guardrail, accept a finding, approve a weaker model,
+  upgrade, go back, run the review.
+- [Reference](docs/reference.md): the model files and keys, guardrail kinds and states, engines,
+  built-in checks, commands, exit codes, output streams, diagnostic codes, the report.
+- [Trust model](docs/trust-model.md): the nine trust rules, the judge, the limits.
+- [Decisions](docs/decisions.md): the decisions behind the tool, each with an anchor.
+- [Auth](docs/auth.md): the model access of the review.
+- [Contributing](CONTRIBUTING.md): layers, tests, the public repository rule.
+- [Starter model and its guide](templates/consumer/.square2/README.md)
 
-## Security & Portability
+## Commands
 
-- **Zero Runtime Dependencies**: Plain Node.js ≥ 22 ES modules.
-- **Tamper-Evident Vendoring (`square2 vendor`)**: Copies square² into `tools/square2/` and pins `tree_sha256` in `.square2/lock.json`; exits `2` with `[S2-VENDOR-TAMPERED]` on unexpected edits.
-- **History Replay (`square2 replay`)**: Test any candidate rule against historical commits in a temporary worktree before enabling it.
+Run as `node <vendored_path>/bin/square2.mjs <command>`; `--help` prints the usage text.
 
-## Links
+- `square2 check`: the self-test, then every guardrail in `observe` and `enforce`; exit 0 pass,
+  1 a new finding or a stale baseline entry, 2 no verdict.
+- `square2 judge --base <rev>`: compare the model of the base with the merge of the head; exit 1 a
+  change without an approval at the base.
+- `square2 selftest`, `square2 generate`, `square2 explain <path>`,
+  `square2 explain --guardrail <id>`.
+- `square2 baseline show`, `square2 baseline shrink`, `square2 baseline grow --approval <id>`,
+  `square2 exceptions lint`.
+- `square2 replay --guardrail <id> --commit <sha>`, `square2 ledger --check`,
+  `square2 impact --base <rev>`, `square2 journeys --out <dir>`.
+- `square2 get <key>`, `square2 vendor --from <path|git-url> --ref <rev>`,
+  `square2 archive --sha <sha> --to <dir> <report>...`.
+- `square2 review prepare`, `square2 review run`, `square2 review validate`,
+  `square2 review publish`, `square2 review guard-env`, `square2 budget`, `square2 publish-gate`.
 
-- [Repository & README](https://github.com/Overbaker/square2)
-- [Consumer Guide](https://github.com/Overbaker/square2/blob/main/docs/consumer-guide.md)
-- [Trust Model](https://github.com/Overbaker/square2/blob/main/docs/trust-model.md)
-- [Gate Rules](https://github.com/Overbaker/square2/blob/main/docs/dune-rules.md)
-- [Contributing](https://github.com/Overbaker/square2/blob/main/CONTRIBUTING.md)
-- [Discussions](https://github.com/Overbaker/square2/discussions)
+A finding is one line: `[ID] path[:line] message — Instead: fix`.

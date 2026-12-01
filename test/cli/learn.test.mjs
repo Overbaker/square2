@@ -238,9 +238,11 @@ test('SIGINT during replay removes the temporary worktree, and the process ends 
 
 /**
  * @param {number} pid
- * @returns {boolean} whether a process with this id still runs
+ * @returns {boolean} whether a process with this id still runs; an id that is no positive whole
+ * number is an error (0 and negative ids name process groups)
  */
 function alive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error(`no process id: ${String(pid)}`);
   try {
     process.kill(pid, 0);
     return true;
@@ -262,13 +264,25 @@ async function until(ready, what) {
 }
 
 /**
- * Start a replay of a slow command guardrail and wait until its engine runs. The engine writes
- * its process id into a file outside the repository.
+ * @param {string} dir
+ * @returns {number[]} the process ids that the engine programs recorded: one empty file each,
+ * named by its id; a name that is no positive whole number is an error
+ */
+function recorded(dir) {
+  return readdirSync(dir).map((name) => {
+    if (!/^[1-9][0-9]*$/.test(name)) throw new Error(`no process id: ${JSON.stringify(name)}`);
+    return Number(name);
+  });
+}
+
+/**
+ * Start a replay of a slow command guardrail and wait until its engine runs. Each engine program
+ * records itself as an empty file named by its process id in a directory outside the repository.
  */
 async function slowReplay() {
-  const pidFile = join(tempDir('square2-cli-slow-'), 'engine.pid');
-  const script = 'require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)';
-  const slow = { id: 'S2-SLOW-X', kind: 'engine', state: 'enforce', layer: 'gate', class: 'invariant', level: 2, owner: 'team-core', law: 'The slow check passes.', proof: decision('S2-SLOW-X', 'no-vendor'), check: { engine: 'command', options: { argv: ['node', '-e', script, pidFile] } }, scope: ['src/**'], instead: 'wait' };
+  const engines = tempDir('square2-cli-slow-');
+  const script = 'require("node:fs").writeFileSync(require("node:path").join(process.argv[1], String(process.pid)), ""); setTimeout(() => {}, 60000)';
+  const slow = { id: 'S2-SLOW-X', kind: 'engine', state: 'enforce', layer: 'gate', class: 'invariant', level: 2, owner: 'team-core', law: 'The slow check passes.', proof: decision('S2-SLOW-X', 'no-vendor'), check: { engine: 'command', options: { argv: ['node', '-e', script, engines] } }, scope: ['src/**'], instead: 'wait' };
   const repo = simpleRepo((m) => {
     m.guardrails.push(slow);
     m.files['.square2/fixtures/S2-SLOW-X/bad/src/x.ts'] = 'x\n';
@@ -281,14 +295,15 @@ async function slowReplay() {
   let exited = false;
   ended.then(() => { exited = true; });
   try {
-    await until(() => exited || (worktrees().length >= 2 && existsSync(pidFile) && readFileSync(pidFile, 'utf8') !== ''), 'the slow engine runs in the worktree');
+    await until(() => exited || (worktrees().length >= 2 && readdirSync(engines).length > 0), 'the slow engine runs in the worktree');
   } catch (err) {
     child.kill('SIGKILL');
     throw err;
   }
   const tree = /** @type {string} */ (worktrees()[1]);
-  const engine = Number(readFileSync(pidFile, 'utf8'));
-  return { repo, child, ended, tree, engine, worktrees };
+  const ids = recorded(engines);
+  const engine = /** @type {number} */ (ids[0]);
+  return { repo, child, ended, tree, engine, engines, worktrees };
 }
 
 /**
@@ -296,7 +311,7 @@ async function slowReplay() {
  */
 async function outcome(run) {
   const end = await run.ended;
-  await until(() => !alive(run.engine), 'the engine is gone');
+  await until(() => recorded(run.engines).every((pid) => !alive(pid)), 'every engine program is gone');
   return { end, treeLeft: existsSync(run.tree), entries: run.repo.git(['worktree', 'list']).trim().split('\n').length, temps: readdirSync(join(run.tree, '..', '..')).filter((n) => n === run.tree.split('/').at(-2)) };
 }
 

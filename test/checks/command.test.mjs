@@ -38,9 +38,17 @@ test('command: output parsing with and without line numbers', () => {
 test('command: a non-zero exit without finding lines is S2-ENGINE-FAILED; finding lines with a non-zero exit are findings', async () => {
   const dir = engineTemp('square2-cmd-');
   /** @param {string} script */
-  const go = (script) => check.check(engineContext({ root: dir, guardrails: [commandGuardrail(script)], run }));
-  await assert.rejects(go('console.error("boom"); process.exit(3)'), (e) => e instanceof ToolError && e.code === 'S2-ENGINE-FAILED' && /^\[S2-ENGINE-FAILED\] guardrail S2-X-Y: command exited 3 without finding lines: boom — Instead: /.test(e.line));
-  await assert.rejects(go('for (const l of ["a","b","c","d"]) console.error(l); process.exit(1)'), (e) => e instanceof ToolError && / without finding lines: b \| c \| d — Instead: /.test(e.line));
+  /** @type {string[][]} */
+  const notices = [];
+  const go = (script) => {
+    const ctx = engineContext({ root: dir, guardrails: [commandGuardrail(script)], run });
+    notices.push(ctx.notices);
+    return check.check(ctx);
+  };
+  await assert.rejects(go('console.error("boom"); process.exit(3)'), (e) => e instanceof ToolError && e.code === 'S2-ENGINE-FAILED' && /^\[S2-ENGINE-FAILED\] guardrail S2-X-Y: command exited 3 without finding lines — Instead: /.test(e.line));
+  assert.deepEqual(notices.at(-1), ['guardrail S2-X-Y: boom']);
+  await assert.rejects(go('for (const l of ["a","b","c","d"]) console.error(l); process.exit(1)'), (e) => e instanceof ToolError && /^\[S2-ENGINE-FAILED\] guardrail S2-X-Y: command exited 1 without finding lines — Instead: /.test(e.line));
+  assert.deepEqual(notices.at(-1), ['guardrail S2-X-Y: a', 'guardrail S2-X-Y: b', 'guardrail S2-X-Y: c', 'guardrail S2-X-Y: d']);
   await assert.rejects(go('console.log("x.ts:2: bad thing"); process.exit(1)'), (e) => e instanceof ToolError && e.code === 'S2-ENGINE-FAILED', 'lines that are not JSON do not count as findings');
   const ok = await go('console.log(JSON.stringify({ path: "x.ts", line: 2, subject: "bad thing" })); process.exit(1)');
   assert.deepEqual(ok, { findings: [{ guardrail: 'S2-X-Y', path: 'x.ts', line: 2, subject: 'bad thing', message: 'bad thing' }], version: 'command', unknown: [] });

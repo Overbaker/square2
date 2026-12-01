@@ -157,7 +157,10 @@ test('ruff: a file that ruff cannot read is S2-ENGINE-FAILED naming the file (E9
   /** @param {string} stdout @param {string} stderr */
   const recorded = (stdout, stderr) => /** @type {import('../../src/base/process.mjs').Run} */ (async (argv) => (argv.includes('--version') ? { code: 0, signal: null, stdout: 'ruff 1\n', stderr: '' } : { code: 0, signal: null, stdout, stderr }));
   await assert.rejects(ruff.check(engineContext({ root: dir, guardrails: [g], run: recorded(JSON.stringify([{ ...e902[0], filename: join(dir, 'python', 'a.py') }]), '') })), failed('S2-ENGINE-FAILED', /^ruff could not read python\/a\.py: stream did not contain valid UTF-8$/));
-  await assert.rejects(ruff.check(engineContext({ root: dir, repoRoot: dir, guardrails: [{ ...g, check: { engine: 'ruff', options: { select: 'TID251' } } }], run: recorded('[]', 'warning: Failed to lint python/a.py: stream did not contain valid UTF-8\n') })), failed('S2-ENGINE-FAILED', /^ruff could not read python\/a\.py: stream did not contain valid UTF-8$/));
+  await assert.rejects(ruff.check(engineContext({ root: dir, repoRoot: dir, guardrails: [{ ...g, check: { engine: 'ruff', options: { select: 'TID251' } } }], run: recorded('[]', 'warning: Failed to lint python/a.py: stream did not contain valid UTF-8\n') })), failed('S2-ENGINE-FAILED', /^ruff could not read python\/a\.py$/));
+  const warned = engineContext({ root: dir, repoRoot: dir, guardrails: [{ ...g, check: { engine: 'ruff', options: { select: 'TID251' } } }], run: recorded('[]', 'warning: Failed to lint python/a.py: stream did not contain valid UTF-8\n') });
+  await assert.rejects(ruff.check(warned), failed('S2-ENGINE-FAILED'));
+  assert.deepEqual(warned.notices, ['ruff: python/a.py: stream did not contain valid UTF-8']);
 });
 
 test('ruff real tool: a file that is not valid UTF-8 is S2-ENGINE-FAILED, with the default and with a narrowed selection', { skip: !HAVE_RUFF && 'set SQUARE2_TOOLS_REPO to a repository with python/.venv/bin/ruff' }, async () => {
@@ -166,8 +169,11 @@ test('ruff real tool: a file that is not valid UTF-8 is S2-ENGINE-FAILED, with t
   writeFileSync(join(dir, 'python', 'a.py'), Buffer.from([0x78, 0x20, 0x3d, 0x20, 0x22, 0xff, 0xfe, 0x22, 0x0a]));
   for (const options of [{}, { select: 'TID251' }]) {
     const g = guardrail('S2-PY-X', 'ruff', options, { scope: ['python/**'] });
-    await assert.rejects(ruff.check(engineContext({ root: dir, guardrails: [g], policy: { engines: { ruff: { command: [RUFF] } } }, run })), failed('S2-ENGINE-FAILED', /^ruff could not read python\/a\.py: stream did not contain valid UTF-8$/), JSON.stringify(options));
+    await assert.rejects(ruff.check(engineContext({ root: dir, guardrails: [g], policy: { engines: { ruff: { command: [RUFF] } } }, run })), failed('S2-ENGINE-FAILED', options.select ? /^ruff could not read python\/a\.py$/ : /^ruff could not read python\/a\.py: stream did not contain valid UTF-8$/), JSON.stringify(options));
   }
+  const narrowed = engineContext({ root: dir, guardrails: [guardrail('S2-PY-X', 'ruff', { select: 'TID251' }, { scope: ['python/**'] })], policy: { engines: { ruff: { command: [RUFF] } } }, run });
+  await assert.rejects(ruff.check(narrowed), failed('S2-ENGINE-FAILED'));
+  assert.deepEqual(narrowed.notices, ['ruff: python/a.py: stream did not contain valid UTF-8']);
 });
 
 test('the result of a second program is read only when exactly one line starts with the token', async () => {

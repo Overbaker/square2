@@ -5,6 +5,7 @@ import { today as clockToday } from '../base/clock.mjs';
 import { ToolError, formatDiagnostic } from '../base/diagnostics.mjs';
 import { sha256Hex } from '../base/fingerprint.mjs';
 import { GitError, convertedLineEnds, listFiles, listIndex, quotedPathspec, runGit, topLevel } from '../base/git.mjs';
+import { gitEnding, noticeGit } from '../base/notices.mjs';
 import { globProblem } from '../base/glob.mjs';
 import { validate } from '../base/schema.mjs';
 import { globProblems, provenanceEntries, structureProblems } from './architecture.mjs';
@@ -403,14 +404,6 @@ function readText(abs) {
 }
 
 /**
- * @param {unknown} err
- * @returns {string} the first line of the error
- */
-function firstLine(err) {
-  return String(err instanceof Error ? err.message : err).split('\n')[0]?.trim() || 'error';
-}
-
-/**
  * @param {string} a
  * @param {string} b
  * @returns {boolean} whether both name the same directory, compared by real path
@@ -432,10 +425,11 @@ function sameDirectory(a, b) {
  * refused before it is opened. A git command that fails is one line and the checks that need git
  * do not run. A shallow clone that a proof needs is `[S2-HISTORY]` (thrown).
  * @param {string} root
- * @param {{ today?: string }} [opts]
+ * @param {{ today?: string, notice: (line: string) => void }} opts `notice` gets what a failed git command printed
  * @returns {Promise<Model>}
  */
-export async function loadModel(root, { today } = {}) {
+export async function loadModel(root, opts) {
+  const { today, notice } = opts ?? {};
   /** @type {ModelTexts} */
   const texts = {};
   /** @type {Set<string>} */
@@ -455,7 +449,8 @@ export async function loadModel(root, { today } = {}) {
   /** @param {unknown} err */
   const gitFailed = (err) => {
     if (!(err instanceof GitError)) throw err;
-    fail('.', `cannot be read by git (${firstLine(err)})`, 'repair the repository until git status works, then run again');
+    noticeGit(notice, 'reading the model', err, [root]);
+    fail('.', `cannot be read by git (${gitEnding(err)})`, 'repair the repository until git status works, then run again');
   };
   const top = await topLevel(root);
   const inGit = top !== null && sameDirectory(root, top);

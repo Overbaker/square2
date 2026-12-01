@@ -1,34 +1,89 @@
-<p align="center">
-  <img src="docs/images/hero-banner.svg" alt="square² (方方) — Zero-dependency repo governance: ratcheting deterministic gates + advisory cross-family AI review" width="100%" />
-</p>
+# square² (方方)
 
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F59E0B" alt="License: MIT" /></a>
-  <img src="https://img.shields.io/badge/Node-%E2%89%A5%2022-10B981" alt="Node >= 22" />
-  <img src="https://img.shields.io/badge/Runtime%20Deps-0-8B5CF6" alt="Zero Runtime Dependencies" />
-  <img src="https://img.shields.io/badge/Status-v0.1%20Advisory-334155" alt="Status: v0.1 Advisory" />
-</p>
+square² keeps the architecture rules of a repository true. A repository declares its rules once,
+as data, and square² checks the work tree against them, judges every change to them, and asks a
+person for an approval before a rule gets weaker. It runs on Node.js 22 or later, has no runtime
+dependency, and is vendored into the repository that uses it. Licence: MIT.
 
-<p align="center">
-  <a href="docs/consumer-guide.md"><strong>Consumer Guide</strong></a> ·
-  <a href="docs/dune-rules.md"><strong>Gate Rules</strong></a> ·
-  <a href="docs/trust-model.md"><strong>Trust Model</strong></a> ·
-  <a href="docs/auth.md"><strong>Auth</strong></a> ·
-  <a href="templates/consumer/"><strong>Templates</strong></a> ·
-  <a href="https://github.com/Overbaker/square2/discussions"><strong>Discussions</strong></a>
-</p>
+square² is not a linter and not a build system. It runs linters and other checks that the
+repository already has, and it adds its own checks of the structure. It is not a hosted service:
+everything runs in the repository and in its CI.
 
----
+## The model
 
-**square² (方方)** is a **zero-dependency**, repo-agnostic governance skeleton (Node ≥ 22, MIT) built around two non-blocking planes: a **deterministic ratcheting quality gate** that fails only on *new* regressions with concrete `Instead:` fixes, and an **advisory cross-family AI code review** where a different model family audits commits in a credential-isolated read-only copy.
+The model lives in `.square2/` as JSON files with fixed names: `policy.json` (the branch, the
+approvers, the protected paths), `guardrails.json` (the rules), and, when needed,
+`architecture.json` (units, layers, registries of generated files) and `review.json` (the
+settings of the review). The evidence beside it: `baseline.json` (findings that existed before),
+`exceptions.json` (findings allowed for a time) and `approvals.json` (approvals of a weaker model).
 
-## Two-Plane Architecture
+## A guardrail
 
-<p align="center">
-  <img src="docs/images/two-planes.svg" alt="square2 two-plane architecture: deterministic ratcheting gate and 3-stage cross-family AI review" width="100%" />
-</p>
+A rule is a **guardrail**: a record with an id, a state and a **law**, one line that says what must
+hold. A guardrail runs in `observe` (its findings are advisory) or in `enforce` (a new finding
+fails). Every running guardrail has a **proof**: a defect it caught, shown by a replay on the
+commit that introduced it, or a written decision, shown by an anchor line in a document. A
+guardrail that an engine runs also has fixtures, files on which it must fire and must not fire,
+and every check tests them first.
 
-## Quick Start
+## The verdict of `check`
+
+`square2 check` loads the model, runs every guardrail in `observe` and `enforce` on the work tree,
+and gives one verdict: exit 0 (pass), 1 (a new finding, or a baseline entry that the tree no longer
+needs) or 2 (no verdict: the model is invalid, a tool is missing, the self-test failed). Each new
+finding is one line that names the fix:
+
+```text
+[APP-NO-CONSOLE] src/app.js:1 matches console.log( — Instead: use the logger of the application
+```
+
+While `check` runs its checks, no tracked or unignored path of the work tree changes (a change is
+`[S2-WROTE]`, exit 2); the report of `--report` is written only after that, where the option names
+it. The same tree gives the same lines.
+
+## The judge
+
+`square2 judge --base <rev>` compares the model, the evidence and the protected files of the base
+with the result of merging the change into the base. It reads both trees as git objects and runs
+nothing of the change. A change that weakens a rule needs an approval that is already in the base:
+the judge prints each change and one digest, and an approver lands an entry with that digest on the
+integration branch. In CI the judge is the copy of the tool that the base vendors, so a change that
+replaces the tool is judged by the tool it replaces.
+
+## The advisory review
+
+Once a day, a model of another family than the commits' authors reviews the new commits on the
+integration branch, in a read-only copy and with no GitHub token. Its findings become issues. It
+never fails a job.
+
+## Start
+
+1. Copy `templates/consumer/` into the repository: `.square2/`, `.githooks/pre-push` and the three
+   workflows under `.github/workflows/`. Replace the values marked CONSUMER.
+2. Vendor the tool:
+   `node <square2 checkout>/bin/square2.mjs vendor --from <path|git-url> --ref <rev>`.
+3. Run `node tools/square2/bin/square2.mjs check`. The starter model has no guardrail yet, so it
+   passes.
+4. Turn on the hook (`git config core.hooksPath .githooks`) and the workflows, and make the judge
+   and `check` required status checks.
+
+The [guide](docs/guide.md) gives every step, also for adding a guardrail and approving a weaker
+one.
+
+## Documents
+
+- [Guide](docs/guide.md): adopt the tool, add a guardrail, accept a finding, approve a weaker
+  model, upgrade, go back, run the review.
+- [Reference](docs/reference.md): every file and key of the model, the commands, the exit codes,
+  the diagnostic codes, the report.
+- [Trust model](docs/trust-model.md): the nine trust rules, the judge, and what the tool does not
+  promise.
+- [Decisions](docs/decisions.md): why the tool is built as it is.
+- [Auth](docs/auth.md): the model access of the review.
+- [Templates](templates/consumer/): the hook, the workflows and the starter model.
+- [Contributing](CONTRIBUTING.md)
+
+## Develop
 
 ```sh
 npm install
@@ -36,93 +91,4 @@ npm run typecheck
 npm test
 ```
 
-Drop-in consumer workflows, `.square2/` configs, and pre-push hooks live in [`templates/consumer/`](templates/consumer/).
-
-## CLI Commands
-
-Run from your repo root (or pass `--root <dir>`). Exit codes: `0` pass · `1` violations · `2` tool/config/vendor error.
-
-| Command | Purpose |
-|---|---|
-| `square2 check [--only <ids>] [--format text\|github] [--report <path>] [--base <sha>] [--rev <sha>]` | Self-test enabled rules, subtract `.square2/baseline.json` + live exceptions, print `[ID] path:line — Instead: …`. Enforces baseline ratchet & exception immutability with `--base`. |
-| `square2 selftest [--only <ids>]` | Verify every enabled rule fires on `.square2/fixtures/<id>/bad/` and stays silent on `good/`. |
-| `square2 baseline show \| shrink \| grow --approval <id>` | Inspect, shrink resolved entries, or grow baseline citing `.square2/approvals.yaml`. |
-| `square2 exceptions lint [--base <sha>]` | Validate `.square2/exceptions.yaml` TTLs and immutability. |
-| `square2 vendor --from <path\|git-url> --ref <tag> [--into <dir>]` | Copy square² into `tools/square2/` and pin `tree_sha256` in `.square2/lock.json`. |
-| `square2 replay --rule <id> (--commit <sha> \| --since <days>) [--out <file>]` | Replay a candidate rule on git history in a temporary worktree before enabling it. |
-| `square2 review prepare \| run \| validate \| publish \| guard-env` | 3-stage daily cross-family review (`prepare` → read-only `run` with no GH token → `validate`/`publish`). |
-| `square2 publish-gate [--report <path>] [--branch <name>] [--test]` | Open GitHub issues for new gate violations on the configured branch. |
-| `square2 budget` | Track month-to-date Actions minutes against your threshold. |
-| `square2 config get <key>` | Print a scalar from `.square2/config.yaml`. |
-
-<details>
-<summary><strong>Configuration (<code>.square2/config.yaml</code>) & Pluggable Engines</strong></summary>
-
-```yaml
-approvers:
-  - some-login
-max_exception_ttl_days: 90
-require_provenance: false   # true: every enabled rule needs born_from + replay report
-generated:
-  - apps/web/generated/**
-engines:
-  ruff:
-    command: [uv, run, --project, python, ruff]
-  depcruise:
-    config: .dependency-cruiser.cjs
-  eslint:
-    config: eslint.config.mjs
-escapes:
-  enabled: false            # experimental escape records (default false)
-review:
-  author_trailers:          # trailers naming the writers (default Co-Authored-By)
-    - Co-Authored-By
-    - X-Writers
-  change_id_trailers:       # trailers whose value is a change id (default none)
-    - X-Change
-  provenance_trailers:      # further trailers shown on escape records (default none)
-    - X-Reviewers
-```
-
-Escape records (experimental, off by default; `escapes.enabled: true`): fix commits on the reviewed branch become `square2:escape` issues (one per fix sha, no model call); a fix that closes a gate or review issue credits that issue instead. See docs/consumer-guide.md.
-
-Engines: `depcruise` and `eslint` run the repository's own installed tools; `ruff` runs the configured command; `suppressions` is built in; `command` runs `options.argv` (with `{root}` replaced by the tree to scan) and reads one JSON object per line: `{"path": "src/a.ts", "line": 3, "subject": "what is wrong"}`.
-
-</details>
-
-## Changes
-
-- **0.1.2**: `SQ2_LLM_BASE_URL` routes the analysis through an OpenAI-compatible Responses gateway
-  (https, or http on loopback only); provider request and stream retries (`SQ2_LLM_RETRIES`, default
-  20) and a 10-minute stream idle timeout for throttled deployments; the analyze job can run on a
-  self-hosted runner (`SQ2_ANALYZE_RUNS_ON`). The escape-record redesign moves to 0.1.3.
-- **0.1.1**: configurable author, change-id and provenance trailers (`review.*_trailers`); commit
-  trailers outside that allow-list never reach the review context or prompts; the model override
-  (`SQ2_REVIEW_MODEL`) applies only within the selected reviewer's family; the pre-push hook skips
-  checkouts without `tools/square2`; escape records added as an experimental feature, off by default
-  (`escapes.enabled`), to be redesigned in 0.1.2.
-- **0.1.0**: first release.
-
-## Vendoring
-
-<details>
-<summary><strong>Tamper-Evident Vendoring & CI Agnosticism</strong></summary>
-
-- **Vendoring**: `square2 vendor` pins `tree_sha256` in `.square2/lock.json`. Any unexpected modification exits `2` with `[S2-VENDOR-TAMPERED]`.
-  Threat model: detects accidental edits of the vendored copy; a committer can always change policy, which review of the commit must catch.
-- **CI Agnosticism**: `.github/workflows/ci.yml` runs `typecheck`, `test`, and an optional agnosticism grep using `SQ2_FORBIDDEN_PATTERN` (skipped on forks) so the public skeleton never leaks consumer names.
-
-</details>
-
-<details>
-<summary><strong>FAQ</strong></summary>
-
-- **Does square² block PR merges?** Both planes are advisory by default (`v0.1`): square² reports violations and opens issues without blocking merges.
-- **Why split AI review into 3 steps?** Keeping `review run` strictly read-only with **zero GitHub token** ensures an untrusted model call cannot mutate repository state or exfiltrate write credentials.
-- **Why zero runtime dependencies?** Vendoring square² into `tools/square2/` stays fast, auditable, and immune to supply-chain churn.
-
-</details>
-
----
-
-Licensed under **MIT** ([LICENSE](LICENSE)). See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
+The tests also need git, pnpm 12 and uv 0.13 on `PATH`. Licensed under MIT ([LICENSE](LICENSE)).

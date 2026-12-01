@@ -78,10 +78,13 @@ test('a pnpm version that Corepack cannot fetch is S2-TOOL that names the versio
   await assert.rejects(units.check(await checkContext(repo, { ids: ['ARCH-UNIT'], run: failingRun('pnpm', corepack, []) })), (e) => {
     assert.ok(e instanceof ToolError);
     assert.equal(e.code, 'S2-TOOL');
-    assert.match(e.message, /exited 1: Network access disabled/);
+    assert.match(e.message, /exited 1$/);
     assert.equal(e.instead, 'install pnpm 9.1.0, the version that packageManager of package.json names, so that it runs without the network');
     return true;
   });
+  const told = await checkContext(repo, { ids: ['ARCH-UNIT'], run: failingRun('pnpm', corepack, []) });
+  await assert.rejects(units.check(told), (e) => e instanceof ToolError && e.code === 'S2-TOOL');
+  assert.deepEqual(told.notices, ['pnpm ls -r --depth -1 --json: ! Corepack is about to download https://registry.npmjs.org/pnpm/-/pnpm-9.1.0.tgz', "pnpm ls -r --depth -1 --json: Network access disabled by the environment; can't reach https://registry.npmjs.org/pnpm/-/pnpm-9.1.0.tgz"]);
   const broken = { code: 1, signal: null, stdout: '', stderr: 'ERR_PNPM_BROKEN the workspace is broken\n' };
   await assert.rejects(units.check(await checkContext(repo, { ids: ['ARCH-UNIT'], run: failingRun('pnpm', broken, []) })), (e) => e instanceof ToolError && e.code === 'S2-TOOL' && e.instead === 'install pnpm and fix the workspace in .');
 });

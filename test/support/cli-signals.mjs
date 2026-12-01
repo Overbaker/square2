@@ -8,9 +8,11 @@ const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' })
 
 /**
  * @param {number} pid
- * @returns {boolean} whether a process with this id still runs
+ * @returns {boolean} whether a process with this id still runs; an id that is no positive whole
+ * number is an error (0 and negative ids name process groups)
  */
 export function alive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error(`no process id: ${String(pid)}`);
   try {
     process.kill(pid, 0);
     return true;

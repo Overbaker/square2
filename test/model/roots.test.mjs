@@ -342,3 +342,18 @@ test('no schema file holds a character above U+007E or a control character; the 
   assert.doesNotMatch(scope.description, /probe/);
   assert.match(scope.description, /some alternative of it holds no literal character other than '\/' and '\.'/);
 });
+
+test('a git command that fails: the line holds a fixed text with the exit code; what git printed goes to the notice of loadModel', async () => {
+  const plain = createRepo();
+  writeFileSync(join(plain.root, '.git/index'), 'garbage');
+  /** @type {string[]} */
+  const notices = [];
+  const model = await loadModel(plain.root, { today: TODAY, notice: (l) => { notices.push(l); } });
+  const lines = model.diagnostics.filter((l) => l.startsWith('[S2-MODEL] . cannot be read by git ('));
+  assert.equal(lines.length, 1, model.diagnostics.join('\n'));
+  assert.match(lines[0] ?? '', /^\[S2-MODEL\] \. cannot be read by git \(git [a-z-]+ exited 128\) — Instead: repair the repository until git status works, then run again$/);
+  assert.ok(!(lines[0] ?? '').includes('index'), lines[0]);
+  assert.ok(notices.length > 0 && notices.every((l) => l.startsWith('git (reading the model): ')), notices.join('\n'));
+  assert.ok(notices.some((l) => l.includes('index')), notices.join('\n'));
+  assert.ok(!notices.some((l) => l.includes(plain.root)), notices.join('\n'));
+});

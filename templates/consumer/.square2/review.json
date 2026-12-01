@@ -26,6 +26,7 @@
     "monthly_minutes": 600,
     "workflows": [
       "square2-gate.yml",
+      "square2-judge.yml",
       "square2-review.yml"
     ]
   }

@@ -185,9 +185,12 @@ test('an engine command that is a relative path to a script of the checkout runs
   const { results } = await replay({ root: repo.root, guardrail: RUFF, commit: c1, today: TODAY, notice: (l) => notices.push(l) });
   assert.deepEqual(results[0]?.report, { schema_version: 2, guardrail: RUFF, commit: { sha: c1, fires: true }, parent: { sha: c0, fires: false } });
   for (const line of [...(results[0]?.findings ?? []), ...notices]) assert.ok(!line.includes(repo.root), line);
-  const err = await toolError(() => replay({ root: repo.root, guardrail: RUFF, commit: c2, today: TODAY }));
+  /** @type {string[]} */
+  const crashNotices = [];
+  const err = await toolError(() => replay({ root: repo.root, guardrail: RUFF, commit: c2, today: TODAY, notice: (l) => crashNotices.push(l) }));
   for (const line of [err.line, ...(/** @type {any} */ (err).lines ?? [])]) assert.ok(!line.includes(repo.root), line);
-  assert.ok(err.line.includes(`${ROOT_LABEL}/tools/fake-ruff.mjs`), err.line);
+  assert.ok(err.line.includes('[S2-ENGINE-FAILED] ruff exited 3 — ') && !err.line.includes('fake-ruff.mjs'), err.line);
+  assert.deepEqual(crashNotices.filter((l) => l.startsWith('ruff: ')), [`ruff: failed in ${ROOT_LABEL}/tools/fake-ruff.mjs`], crashNotices.join('\n'));
 });
 
 test('a finding that the commit\'s own baseline holds still fires', async () => {

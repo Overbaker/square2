@@ -1,41 +1,61 @@
 #!/bin/sh
-# square² local gate: the same check CI runs, on exactly the commits being pushed, before
-# anything leaves this machine. Writes nothing into the repository.
+# square² local gate. It checks only the work tree it runs in: a pushed commit that is the clean
+# checked-out HEAD gets `check --cache-report` (the same check CI runs), and its report is archived
+# into the git directory. Any other pushed commit gets one notice and is checked by CI.
+# Writes nothing into the work tree.
 # Activate once with: git config core.hooksPath .githooks
 # Skip in an emergency with: git push --no-verify (the server-side gate still records it).
 #
 # git passes the remote name and url as arguments and one line per pushed ref on stdin:
 #   <local ref> <local sha> <remote ref> <remote sha>
-cd "$(git rev-parse --show-toplevel)" || exit 1
+top="$(git rev-parse --show-toplevel)" || exit 1
+if [ -z "$top" ] || ! cd "$top"; then
+  echo "square2: the top of the work tree is not known; push stopped" >&2
+  exit 1
+fi
+tool=tools/square2/bin/square2.mjs # CONSUMER: the vendored_path of .square2/policy.json
 # a checkout without square² (an older branch or a linked worktree sharing core.hooksPath): nothing to run
-if [ ! -f tools/square2/bin/square2.mjs ]; then
+if [ ! -f "$tool" ]; then
   echo "square² not present in this checkout; skipping" >&2
   cat >/dev/null
   exit 0
 fi
-remote="${1:-origin}"
-# the remote's default branch (origin/HEAD), for refs the remote does not have yet
-default="$(git symbolic-ref --quiet --short "refs/remotes/$remote/HEAD" 2>/dev/null || true)"
+# The check finds the repository from the work tree, whatever git set for the hook.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+head=""
+if changes="$(git status --porcelain=v1 --untracked-files=normal)" && [ -z "$changes" ]; then
+  head="$(git rev-parse --verify --quiet HEAD)" || head=""
+fi
+cache="$(git rev-parse --path-format=absolute --git-dir)/square2-reports"
+reports="$(git rev-parse --path-format=absolute --git-common-dir)/square2-reports"
 status=0
+checked=""
 while read -r local_ref local_sha remote_ref remote_sha; do
-  [ -n "$local_sha" ] || continue
-  case "$local_sha" in *[!0]*) ;; *) continue ;; esac # deleting a remote ref: nothing to check
-  base=""
-  case "$remote_sha" in
-    *[!0]*) if git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then base="$remote_sha"; fi ;;
+  [ -n "$local_ref" ] || continue
+  case "$local_sha" in
+    *[!0]*) ;;
+    *)
+      echo "square2: $remote_ref is deleted; nothing checked" >&2
+      continue
+      ;;
   esac
-  if [ -z "$base" ] && [ -n "$default" ]; then
-    base="$(git merge-base "$local_sha" "$default" 2>/dev/null || true)"
+  short="${local_sha%"${local_sha#????????????}"}"
+  if [ -z "$head" ] || [ "$local_sha" != "$head" ]; then
+    echo "square2: $local_ref ($short) is not the clean checked-out HEAD; this hook does not check it, CI does" >&2
+    continue
   fi
-  echo "square2: checking $local_ref (${local_sha%"${local_sha#????????????}"}) for $remote_ref" >&2
-  if [ -n "$base" ]; then
-    node tools/square2/bin/square2.mjs check --rev "$local_sha" --base "$base" || status=1
-  else
-    node tools/square2/bin/square2.mjs check --rev "$local_sha" || status=1
+  [ "$checked" = "$local_sha" ] && continue
+  checked="$local_sha"
+  echo "square2: checking $local_ref ($short) for $remote_ref" >&2
+  node "$tool" check --cache-report || status=1
+  # The report is a measurement, never a verdict: a report that cannot be archived changes nothing.
+  if ls "$cache/$local_sha"/*.json >/dev/null 2>&1; then
+    node "$tool" archive --sha "$local_sha" --to "$reports" "$cache/$local_sha"/*.json || true
   fi
+  rmdir "$cache/$local_sha" 2>/dev/null || true
 done
 if [ "$status" -ne 0 ]; then
-  echo "square2: push aborted; fix the violations above (each line says Instead: what to do)" >&2
+  echo "square2: push aborted; fix the findings above (each line says Instead: what to do)" >&2
   exit 1
 fi
 exit 0

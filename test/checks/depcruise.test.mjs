@@ -120,7 +120,8 @@ test('depcruise engine: the configuration is read by a program started through c
 test('depcruise engine: a configuration that does not load is S2-ENGINE-FAILED', async () => {
   const dir = writeTree(engineTemp(), { '.dependency-cruiser.cjs': "throw new Error('broken config');\n", 'src/a.ts': 'export {};\n' });
   const ctx = engineContext({ root: dir, guardrails: [noDb()] });
-  await assert.rejects(check.check(ctx), (e) => e instanceof ToolError && e.code === 'S2-ENGINE-FAILED' && /^cannot load .*\.dependency-cruiser\.cjs: broken config$/.test(e.message));
+  await assert.rejects(check.check(ctx), (e) => e instanceof ToolError && e.code === 'S2-ENGINE-FAILED' && /^cannot load \.dependency-cruiser\.cjs: loading it threw an error$/.test(e.message));
+  assert.deepEqual(ctx.notices, ['the dependency-cruiser configuration reader: .dependency-cruiser.cjs: broken config']);
 });
 
 test('depcruise engine: no configuration is S2-ENGINE-MISSING', async () => {

@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } 
 import { ToolError } from '../base/diagnostics.mjs';
 import { toPosixPath } from '../base/fingerprint.mjs';
 import { isPattern, matchAny } from '../base/glob.mjs';
+import { noticeProgram } from '../base/notices.mjs';
 
 /** @typedef {import('../model/guardrails.mjs').Guardrail} Guardrail */
 /** @typedef {import('../model/load.mjs').Model} Model */
@@ -29,24 +30,38 @@ export function engineFailed(message, instead) {
 }
 
 /**
- * How a start names its program in a diagnostic.
+ * How a start names its program in lines and notices.
  * @typedef {object} StartLabels
- * @property {string} [label] the program as a diagnostic names it; the first argument by default
+ * @property {string} label the program as a line names it, never an element of the argv as it is started
  * @property {string} [missing] the fix when the program does not exist
+ * @property {(line: string) => void} notice gets the last lines of a program that is stopped
+ * @property {readonly string[]} roots the roots that the notices show as `.`
  */
+
+/**
+ * @param {unknown} err
+ * @returns {string} the code of an error of the system, or a fixed text
+ */
+function systemCode(err) {
+  const e = /** @type {any} */ (err);
+  return e && typeof e.code === 'string' ? e.code : 'an error of the system';
+}
 
 /**
  * Start a program through `run`. A program that does not exist is `S2-ENGINE-MISSING`; one that cannot
  * start or is stopped by a signal or the time limit is `S2-ENGINE-FAILED`. A stop counts as one by the
- * time limit when the result says `timedOut`.
+ * time limit when the result says `timedOut`. The lines name the program by its label, an error of
+ * the system by its code; the last lines of a stopped program are notices.
  * @param {Run} run
  * @param {string[]} argv
  * @param {RunOptions} opts
- * @param {StartLabels} [labels]
+ * @param {StartLabels} labels
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
-export async function start(run, argv, opts, labels = {}) {
-  const label = labels.label ?? argv[0];
+export async function start(run, argv, opts, labels) {
+  const label = labels?.label ?? argv[0];
+  const notice = labels?.notice ?? (() => {});
+  const roots = labels?.roots ?? [];
   const limit = opts.timeoutMs ?? 300_000;
   let res;
   try {
@@ -54,14 +69,17 @@ export async function start(run, argv, opts, labels = {}) {
   } catch (err) {
     const e = /** @type {any} */ (err);
     if (!isDirectory(opts.cwd)) throw engineFailed(`cannot run ${label}: the working directory ${opts.cwd} does not exist`, 'check the root of the repository and of the checked tree');
-    if (e && e.code === 'ENOENT') throw engineMissing(`cannot run ${argv[0]}: not found`, labels.missing ?? `install ${argv[0]} or set its command in .square2/policy.json`);
-    throw engineFailed(`${label} failed: ${e instanceof Error ? e.message : String(e)}`, 'check the tool runs on its own from the repository root');
+    if (e && e.code === 'ENOENT') throw engineMissing(`cannot run ${label}: not found`, labels?.missing ?? `install ${label} or set its command in .square2/policy.json`);
+    if (e && e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw engineFailed(`${label} printed more than the output limit`, 'make the program print less');
+    throw engineFailed(`${label} could not start (${systemCode(err)})`, 'check the tool runs on its own from the repository root');
   }
   if (res && typeof res === 'object' && res.timedOut === true) {
+    noticeProgram(notice, label, res, roots);
     throw engineFailed(`${label} was stopped by ${res.signal ?? 'a signal'}: the time limit of ${limit / 1000} s ran out`, 'check the tool runs on its own from the repository root, or make it faster');
   }
   if (!res || typeof res !== 'object' || res.code === null || typeof res.code !== 'number') {
     const signal = res?.signal ?? 'a signal';
+    if (res && typeof res === 'object') noticeProgram(notice, label, res, roots);
     throw engineFailed(`${label} was stopped by ${signal}`, 'check the tool runs on its own from the repository root and that nothing stops it');
   }
   return { code: res.code, stdout: typeof res.stdout === 'string' ? res.stdout : '', stderr: typeof res.stderr === 'string' ? res.stderr : '' };
@@ -79,16 +97,7 @@ function isDirectory(path) {
   }
 }
 
-/**
- * The line of a program's standard error that says what went wrong: the first error line, without the
- * source locations, stack frames and markers of Node.
- * @param {string} stderr
- * @returns {string}
- */
-export function errorLine(stderr) {
-  const lines = stderr.split('\n').map((l) => l.trim()).filter((l) => l !== '' && !/^node:[\w/.-]+:\d+$/.test(l) && !/^at\s/.test(l) && !/^\^+$/.test(l) && !/^file:\/\/\S+:\d+$/.test(l) && !/^Node\.js v\d/.test(l));
-  return lines.find((l) => /^[\w.]*(?:Error|Exception)\b/.test(l)) ?? lines[0] ?? '';
-}
+export { NOTICE_LINES, NOTICE_WIDTH, PRINTED_NOTHING, SECRET_NOTICE, gitFailure, noticeGroup, noticeLines, noticeProgram } from '../base/notices.mjs';
 
 /**
  * @returns {string} a fresh random token that marks the result line of a second program
@@ -196,20 +205,22 @@ export function nodeBin(ctx, name, pkg) {
 const versionCache = new WeakMap();
 
 /**
- * `<argv> --version`, first line, cached for each runner and argv.
+ * `<argv> --version`, first line, cached for each runner and argv; `unknown` when it does not exit 0
+ * or prints nothing.
  * @param {Run} run
  * @param {string[]} argv
  * @param {string} cwd
+ * @param {StartLabels} labels
  * @returns {Promise<string>}
  */
-export function toolVersion(run, argv, cwd) {
+export function toolVersion(run, argv, cwd, labels) {
   let cache = versionCache.get(run);
   if (!cache) versionCache.set(run, (cache = new Map()));
   const key = JSON.stringify(argv);
   let p = cache.get(key);
   if (!p) {
     const own = cache;
-    p = start(run, [...argv, '--version'], { cwd }).then((r) => r.stdout.trim().split('\n')[0] || 'unknown');
+    p = start(run, [...argv, '--version'], { cwd }, labels).then((r) => (r.code === 0 ? r.stdout.trim().split('\n')[0] || 'unknown' : 'unknown'));
     own.set(key, p);
     p.catch(() => own.delete(key));
   }

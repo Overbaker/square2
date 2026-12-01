@@ -1,6 +1,6 @@
 import { isAbsolute, join, resolve } from 'node:path';
 import { ToolError } from '../../base/diagnostics.mjs';
-import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, optionsOf, relativeToRoot, ruleSelector, start, toolVersion } from '../engine-util.mjs';
+import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, noticeProgram, optionsOf, relativeToRoot, ruleSelector, start, toolVersion } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').Guardrail} Guardrail */
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
@@ -12,6 +12,7 @@ const PY = /\.(?:py|pyi)$/;
 const SYNTAX_CODES = ['invalid-syntax', 'E999'];
 const READ_ERROR = 'E902';
 const LINT_FAILED = /^warning: Failed to lint (.+?): (.*)$/;
+const READ_INSTEAD = 'make the file readable as UTF-8 text, or exclude it from the scope of the guardrail; the notices show the message of ruff';
 const BATCH = 400;
 const NOT_JSON = 'ruff did not print JSON';
 const NOT_JSON_INSTEAD = 'run `ruff check --output-format json <file>` and fix the reported error';
@@ -77,14 +78,15 @@ export function mapRuffOutput(root, stdout, guardrail, excludes) {
  * syntax error, is a file that ruff could not parse, which is `S2-ENGINE-FAILED`.
  * @param {unknown} doc
  * @param {(filename: string) => string} name how a diagnostic names a file
+ * @param {(message: string, instead: string) => import('../../base/diagnostics.mjs').ToolError} [unreadable] the error of output that cannot be read
  * @returns {any[]}
  */
-function readDiagnostics(doc, name) {
-  if (!Array.isArray(doc)) throw engineFailed('ruff JSON is not a list', 'check the ruff version');
+function readDiagnostics(doc, name, unreadable = engineFailed) {
+  if (!Array.isArray(doc)) throw unreadable('ruff JSON is not a list', 'check the ruff version');
   for (const d of doc) {
     const loc = d && typeof d === 'object' ? d.location : undefined;
     if (!d || typeof d !== 'object' || Array.isArray(d) || typeof d.filename !== 'string' || typeof d.message !== 'string' || !loc || typeof loc !== 'object' || !Number.isInteger(loc.row)) {
-      throw engineFailed('ruff printed a diagnostic without filename, message and location', 'check the ruff version');
+      throw unreadable('ruff printed a diagnostic without filename, message and location', 'check the ruff version');
     }
     if (d.code === READ_ERROR) {
       throw engineFailed(`ruff could not read ${name(d.filename)}: ${d.message}`, 'make the file readable as UTF-8 text, or exclude it from the scope of the guardrail');
@@ -92,7 +94,7 @@ function readDiagnostics(doc, name) {
     if (d.code === null || d.code === undefined || d.code === '' || SYNTAX_CODES.includes(d.code)) {
       throw engineFailed(`ruff could not parse ${name(d.filename)}: ${d.message}`, 'fix the syntax error of the file, or exclude it from the scope of the guardrail');
     }
-    if (typeof d.code !== 'string') throw engineFailed(`ruff printed a diagnostic for ${name(d.filename)} whose code is not text`, 'check the ruff version');
+    if (typeof d.code !== 'string') throw unreadable(`ruff printed a diagnostic for ${name(d.filename)} whose code is not text`, 'check the ruff version');
   }
   return doc;
 }
@@ -129,10 +131,18 @@ function mapDiagnostics(root, doc, guardrail, excludes) {
  * @returns {string[]}
  */
 export function ruffCommand(ctx) {
-  const configured = ctx.model.policy?.engines?.ruff?.command;
-  const cmd = Array.isArray(configured) && configured.length > 0 ? [...configured] : ['ruff'];
+  const cmd = writtenCommand(ctx);
   if (/[\\/]/.test(cmd[0]) && !isAbsolute(cmd[0])) cmd[0] = join(ctx.model.root, cmd[0]);
   return cmd;
+}
+
+/**
+ * @param {{ model: { policy: Record<string, any> } }} ctx
+ * @returns {string[]} the ruff command as the model writes it
+ */
+function writtenCommand(ctx) {
+  const configured = ctx.model.policy?.engines?.ruff?.command;
+  return Array.isArray(configured) && configured.length > 0 ? [...configured] : ['ruff'];
 }
 
 const MISSING_INSTEAD = 'install ruff on PATH or set policy.engines.ruff.command in .square2/policy.json, for example ["uv", "run", "--project", "python", "ruff"] or ["python/.venv/bin/ruff"]';
@@ -148,8 +158,11 @@ async function checkMany(context, given) {
   const repoRoot = ctx.model.root;
   const excludes = excludesOf(ctx.model);
   const cmd = ruffCommand(ctx);
-  const version = await toolVersion(ctx.run, cmd, repoRoot).catch((err) => {
-    if (err instanceof ToolError && err.code === 'S2-ENGINE-MISSING') throw engineMissing(`cannot run ${cmd.join(' ')}`, MISSING_INSTEAD);
+  const written = writtenCommand(ctx).join(' ');
+  const roots = [repoRoot, ...targets.map((t) => t.root)];
+  const how = { label: 'ruff', missing: MISSING_INSTEAD, notice: ctx.notice, roots };
+  const version = await toolVersion(ctx.run, cmd, repoRoot, how).catch((err) => {
+    if (err instanceof ToolError && err.code === 'S2-ENGINE-MISSING') throw engineMissing(`cannot run ${written}`, MISSING_INSTEAD);
     throw err;
   });
   /** @type {RawFinding[][]} */
@@ -173,29 +186,39 @@ async function checkMany(context, given) {
     /** @type {any[]} */
     const diags = [];
     for (let i = 0; i < files.length; i += BATCH) {
-      const res = await start(ctx.run, [...cmd, 'check', '--output-format', 'json', '--no-cache', '--exit-zero', ...select, ...g.sel.args, '--', ...files.slice(i, i + BATCH)], { cwd: repoRoot });
+      const res = await start(ctx.run, [...cmd, 'check', '--output-format', 'json', '--no-cache', '--exit-zero', ...select, ...g.sel.args, '--', ...files.slice(i, i + BATCH)], { cwd: repoRoot }, how);
+      /** @param {string} message @param {string} instead */
+      const unreadable = (message, instead) => {
+        noticeProgram(ctx.notice, 'ruff', res, roots);
+        return engineFailed(message, instead);
+      };
       if (res.code !== 0) {
-        const why = res.stderr.trim().split('\n').filter((l) => l.trim() !== '')[0] ?? '';
-        throw engineFailed(`ruff exited ${res.code}: ${why.trim()}`, 'run ruff on its own and fix the configuration error');
+        noticeProgram(ctx.notice, 'ruff', res, roots);
+        throw engineFailed(`ruff exited ${res.code}`, 'run ruff on its own and fix the configuration error that its notices show');
       }
       /** @param {string} fn */
       const name = (fn) => {
-        const t = targets.find((x) => !relativeToRoot(x.root, fn).startsWith('..'));
-        return t ? relativeToRoot(t.root, fn) : fn;
+        for (const root of [...targets.map((t) => t.root), repoRoot]) {
+          const rel = relativeToRoot(root, fn);
+          if (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) return rel;
+        }
+        throw unreadable('ruff reported a file outside the repository', 'check the ruff command and its arguments; the notices show what ruff printed');
       };
       for (const line of res.stderr.split('\n')) {
         const failed = LINT_FAILED.exec(line.trim());
         if (failed) {
-          throw engineFailed(`ruff could not read ${name(resolve(repoRoot, /** @type {string} */ (failed[1])))}: ${failed[2]}`, 'make the file readable as UTF-8 text, or exclude it from the scope of the guardrail');
+          const file = name(resolve(repoRoot, /** @type {string} */ (failed[1])));
+          noticeProgram(ctx.notice, `ruff: ${file}`, { stderr: /** @type {string} */ (failed[2]) }, roots);
+          throw engineFailed(`ruff could not read ${file}`, READ_INSTEAD);
         }
       }
       let doc;
       try {
         doc = JSON.parse(res.stdout);
       } catch {
-        throw engineFailed(NOT_JSON, NOT_JSON_INSTEAD);
+        throw unreadable(NOT_JSON, NOT_JSON_INSTEAD);
       }
-      diags.push(...readDiagnostics(doc, name));
+      diags.push(...readDiagnostics(doc, name, unreadable));
     }
     for (const item of g.items) {
       const mine = new Set(item.files);

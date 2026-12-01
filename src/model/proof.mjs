@@ -207,7 +207,7 @@ export function proofContext(root, { index, anchors }) {
  * @returns {Promise<void>}
  */
 export async function requireFullHistory(root) {
-  if (await isShallow(root)) throw new ToolError('S2-HISTORY', `${root} is a shallow clone, so proof commits, parents and replays cannot be verified`, SHALLOW_INSTEAD);
+  if (await isShallow(root)) throw new ToolError('S2-HISTORY', 'the repository is a shallow clone, so proof commits, parents and replays cannot be verified', SHALLOW_INSTEAD);
 }
 
 /**

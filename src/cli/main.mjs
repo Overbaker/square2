@@ -8,6 +8,7 @@ import { ToolError, escapeLine, formatDiagnostic, formatFinding } from '../base/
 import { GitError, listFiles, runGit } from '../base/git.mjs';
 import { resolveCommit } from '../base/git/diff.mjs';
 import { globProblem } from '../base/glob.mjs';
+import { pathLabels, withoutPaths as withoutMachinePaths } from '../base/notices.mjs';
 import { isOsError, run as processRun } from '../base/process.mjs';
 import { VERSION } from '../base/version.mjs';
 import { writeEnforcementBlock } from '../checks/builtin/sync.mjs';
@@ -96,11 +97,6 @@ Options of every command:
 An option value follows the option as the next argument or after =, as in --base=<rev>.
 A value is never empty and never starts with a dash.
 An unknown option, an argument too many, an option without its value and -- are [S2-USAGE], exit 2.
-
-Gone in 0.2 (each is [S2-USAGE]):
-  check --rev <sha>      check the work tree of that commit instead
-  check-policy           use judge --base <rev>
-  config get <key>       use get <key>
 `;
 
 /**
@@ -586,9 +582,17 @@ export function internalErrorLine(e, roots) {
  * @returns {Promise<import('../model/load.mjs').Model>} the model of the work tree; a diagnostic is printed and thrown as exit 2
  */
 async function modelOf(c) {
-  const model = await loadModel(c.root, { today: c.today() });
+  const model = await loadModel(c.root, { today: c.today(), notice: noticeOf(c) });
   if (model.diagnostics.length > 0) throw new Lines(model.diagnostics);
   return model;
+}
+
+/**
+ * @param {Context} c
+ * @returns {(line: string) => void} a notice that goes to standard error, escaped
+ */
+function noticeOf(c) {
+  return (line) => c.err([escapeLine(String(line))]);
 }
 
 /** Lines that end a command with exit 2, already formatted. */
@@ -827,7 +831,7 @@ async function failureReport(c, lines) {
   }
   let digest = modelDigest({ policy: null, guardrails: [], architecture: null });
   try {
-    const model = await loadModel(c.root, { today });
+    const model = await loadModel(c.root, { today, notice: noticeOf(c) });
     if (model.diagnostics.length === 0) digest = model.digest;
   } catch (e) {
     if (!(e instanceof ToolError)) throw e;
@@ -900,7 +904,7 @@ const COMMAND_RUNS = Object.freeze({
           : `notice: report cached for ${String(r.report.head_sha).slice(0, 12)}`]);
       } catch (e) {
         if (!(e instanceof ToolError)) throw e;
-        c.err([`notice: ${e.line.split(`${c.root}/`).join('')}`]);
+        c.err([`notice: ${withoutMachinePaths(e.line.split(`${c.root}/`).join(''), pathLabels([c.root]))}`]);
       }
     }
     c.err(r.stderr.slice(-1));
@@ -953,7 +957,7 @@ const COMMAND_RUNS = Object.freeze({
       return 1;
     }
     const model = await modelOf(c);
-    const block = await writeEnforcementBlock({ root: c.root, model, files: await listFiles(c.root) });
+    const block = await writeEnforcementBlock({ root: c.root, model, files: await listFiles(c.root), notice: noticeOf(c) });
     if (block.problems.length > 0) {
       c.out(block.problems);
       return 1;
@@ -1010,7 +1014,7 @@ const COMMAND_RUNS = Object.freeze({
 
   async ledger(c) {
     const model = await modelOf(c);
-    const r = await recall(c.root, model);
+    const r = await recall(c.root, model, noticeOf(c));
     c.out(r.findings.map((f) => formatFinding({ guardrail: f.guardrail, path: f.path, line: f.line ?? null, message: f.message ?? f.subject, instead: f.instead ?? '' })));
     if (c.args.flags.has('--print-recall') || !c.args.flags.has('--check')) c.out(recallLines(r));
     c.err([r.valid ? 'square2 ledger: valid' : `square2 ledger: ${r.findings.length} finding(s)`]);
@@ -1191,6 +1195,7 @@ async function baselineWrite(c, mode) {
   }
   const r = await runCheck({ root: c.root, today: c.today(), run: c.io.run, resolveBin: c.io.resolveBin });
   if (r.exitCode === 2) {
+    c.err(r.stderr.slice(0, -1));
     c.out([...r.stdout, formatDiagnostic('S2-USAGE', `baseline ${mode} refused while check cannot give a verdict`, 'fix the problems above until square2 check gives exit 0 or 1')]);
     return 2;
   }

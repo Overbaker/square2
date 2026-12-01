@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
-import { absoluteContext, absoluteTargets, engineFailed, engineMissing, errorLine, excludesOf, globRoots, newToken, nodeBin, optionsOf, relativeToRoot, ruleSelector, start, tokenLine, toolVersion } from '../engine-util.mjs';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, globRoots, newToken, nodeBin, noticeProgram, optionsOf, relativeToRoot, ruleSelector, start, tokenLine, toolVersion } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').Guardrail} Guardrail */
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
@@ -152,17 +152,18 @@ export function matchesSpecifier(rule, fromPath, dep) {
  * @param {Guardrail[]} guardrails
  * @param {string[]} excludes
  * @param {CruiseRule[]} [cruiseRules] the `forbidden` rules of the configuration
+ * @param {(message: string, instead: string) => import('../../base/diagnostics.mjs').ToolError} [unreadable] the error of output that cannot be read
  * @returns {RawFinding[]}
  */
-export function mapDepcruiseOutput(root, stdout, guardrails, excludes, cruiseRules = []) {
+export function mapDepcruiseOutput(root, stdout, guardrails, excludes, cruiseRules = [], unreadable = engineFailed) {
   let doc;
   try {
     doc = JSON.parse(stdout);
   } catch {
-    throw engineFailed('dependency-cruiser did not print JSON', NOT_JSON_INSTEAD);
+    throw unreadable('dependency-cruiser did not print JSON', NOT_JSON_INSTEAD);
   }
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) || !doc.summary || typeof doc.summary !== 'object' || !Array.isArray(doc.summary.violations)) {
-    throw engineFailed('dependency-cruiser JSON has no list of violations', NOT_JSON_INSTEAD);
+    throw unreadable('dependency-cruiser JSON has no list of violations', NOT_JSON_INSTEAD);
   }
   const list = doc.summary.violations;
   const entries = guardrails.map((g) => ({ guardrail: g, name: depcruiseRuleName(g), select: ruleSelector(g, excludes) }));
@@ -171,7 +172,7 @@ export function mapDepcruiseOutput(root, stdout, guardrails, excludes, cruiseRul
   const findings = [];
   for (const v of list) {
     if (!v || typeof v !== 'object' || typeof v.from !== 'string' || typeof v.to !== 'string' || !v.rule || typeof v.rule !== 'object' || typeof v.rule.name !== 'string' || (v.unresolvedTo !== undefined && typeof v.unresolvedTo !== 'string')) {
-      throw engineFailed('dependency-cruiser printed a violation without from, to and a rule name', NOT_JSON_INSTEAD);
+      throw unreadable('dependency-cruiser printed a violation without from, to and a rule name', NOT_JSON_INSTEAD);
     }
     const hit = byName.get(v.rule.name);
     if (!hit) continue;
@@ -185,19 +186,19 @@ export function mapDepcruiseOutput(root, stdout, guardrails, excludes, cruiseRul
     return rule ? [{ ...e, rule }] : [];
   });
   if (bySpecifier.length === 0) return findings;
-  if (!Array.isArray(doc.modules)) throw engineFailed('dependency-cruiser JSON has no list of modules', NOT_JSON_INSTEAD);
+  if (!Array.isArray(doc.modules)) throw unreadable('dependency-cruiser JSON has no list of modules', NOT_JSON_INSTEAD);
   /** @param {string} guardrail @param {string} path @param {string} subject */
   const key = (guardrail, path, subject) => `${guardrail}\0${path}\0${subject}`;
   const seen = new Set(findings.map((f) => key(f.guardrail, f.path, f.subject)));
   for (const mod of doc.modules) {
     if (!mod || typeof mod !== 'object' || typeof mod.source !== 'string' || !Array.isArray(mod.dependencies)) {
-      throw engineFailed('dependency-cruiser printed a module without source and a list of dependencies', NOT_JSON_INSTEAD);
+      throw unreadable('dependency-cruiser printed a module without source and a list of dependencies', NOT_JSON_INSTEAD);
     }
     const from = mod.source.replaceAll('\\', '/');
     const path = relativeToRoot(root, mod.source);
     for (const dep of mod.dependencies) {
       if (!dep || typeof dep !== 'object' || typeof dep.module !== 'string') {
-        throw engineFailed(`dependency-cruiser printed a dependency of ${path} without its module`, NOT_JSON_INSTEAD);
+        throw unreadable(`dependency-cruiser printed a dependency of ${path} without its module`, NOT_JSON_INSTEAD);
       }
       if (dep.module === '') continue;
       for (const e of bySpecifier) {
@@ -236,8 +237,17 @@ function configFile(ctx) {
  * @returns {Promise<{ tsConfig: Record<string, any> | null, forbidden: CruiseRule[] }>}
  */
 async function readConfig(ctx, config) {
+  const shown = relative(ctx.model.root, config).split(sep).join('/');
   /** @type {any} */
   let loaded;
+  /** @type {{ code: number, stdout: string, stderr: string } | null} */
+  let printed = null;
+  const roots = [ctx.model.root];
+  /** @param {string} what */
+  const unreadable = (what) => {
+    if (printed) noticeProgram(ctx.notice, READER, printed, roots);
+    return engineFailed(`cannot load ${shown}: ${READER} ${what}`, LOAD_INSTEAD);
+  };
   if (config.endsWith('.json')) {
     try {
       const c = JSON.parse(readFileSync(config, 'utf8'));
@@ -249,25 +259,29 @@ async function readConfig(ctx, config) {
     }
   } else {
     const token = newToken();
-    const res = await start(ctx.run, [process.execPath, '--input-type=module', '--eval', CONFIG_READER, '--', token, config], { cwd: ctx.model.root }, { label: READER });
+    const res = await start(ctx.run, [process.execPath, '--input-type=module', '--eval', CONFIG_READER, '--', token, config], { cwd: ctx.model.root }, { label: READER, notice: ctx.notice, roots });
+    printed = res;
     if (res.code !== 0) {
-      throw engineFailed(`cannot load ${config}: ${READER} failed: ${errorLine(res.stderr) || `it exited ${res.code}`}`, LOAD_INSTEAD);
+      noticeProgram(ctx.notice, READER, res, roots);
+      throw engineFailed(`cannot load ${shown}: ${READER} failed: it exited ${res.code}`, `${LOAD_INSTEAD}; the notices show its error`);
     }
     const line = tokenLine(res.stdout, token);
-    if (line === null) throw engineFailed(`cannot load ${config}: ${READER} printed no result`, LOAD_INSTEAD);
+    if (line === null) throw unreadable('printed no result');
     try {
       loaded = JSON.parse(line);
     } catch {
       loaded = undefined;
     }
-    if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) {
-      throw engineFailed(`cannot load ${config}: ${READER} printed unreadable output`, LOAD_INSTEAD);
+    if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) throw unreadable('printed unreadable output');
+    if (typeof loaded.error === 'string') {
+      noticeProgram(ctx.notice, `${READER}: ${shown}`, { stderr: loaded.error }, roots);
+      throw engineFailed(`cannot load ${shown}: loading it threw an error`, `${LOAD_INSTEAD}; the notices show the error`);
     }
   }
-  if (typeof loaded.error === 'string') throw engineFailed(`cannot load ${config}: ${loaded.error}`, LOAD_INSTEAD);
+  if (typeof loaded.error === 'string') throw engineFailed(`cannot load ${shown}: ${loaded.error}`, LOAD_INSTEAD);
   const tsOk = loaded.tsConfig === null || (typeof loaded.tsConfig === 'object' && !Array.isArray(loaded.tsConfig));
   if (!tsOk || !Array.isArray(loaded.forbidden)) {
-    throw engineFailed(`cannot load ${config}: ${READER} printed unreadable output`, LOAD_INSTEAD);
+    throw unreadable('printed unreadable output');
   }
   return { tsConfig: loaded.tsConfig, forbidden: loaded.forbidden };
 }
@@ -308,7 +322,7 @@ async function checkMany(context, given) {
   const targets = absoluteTargets(given);
   const bin = nodeBin(ctx, 'depcruise', 'dependency-cruiser');
   const config = configFile(ctx);
-  const version = await toolVersion(ctx.run, bin, ctx.model.root);
+  const version = await toolVersion(ctx.run, bin, ctx.model.root, { label: 'dependency-cruiser', notice: ctx.notice, roots: [ctx.model.root] });
   const excludes = excludesOf(ctx.model);
   const rootsOf = targets.map((t) => globRoots(t.guardrails.flatMap((g) => g.scope ?? [])).filter((r) => existsSync(join(t.root, r))));
   if (rootsOf.every((roots) => roots.length === 0)) return targets.map(() => ({ findings: [], version, unknown: [] }));
@@ -330,12 +344,18 @@ async function checkMany(context, given) {
     }
     const wrapper = wrapperConfig(config, tsConfig, target.root);
     try {
-      const res = await start(ctx.run, [...bin, '--config', wrapper.path, '--output-type', 'json', '--', ...roots], { cwd: target.root });
+      const shownRoots = [ctx.model.root, target.root];
+      const res = await start(ctx.run, [...bin, '--config', wrapper.path, '--output-type', 'json', '--', ...roots], { cwd: target.root }, { label: 'dependency-cruiser', notice: ctx.notice, roots: shownRoots });
       if (res.stdout.trim() === '') {
-        const why = res.stderr.trim().split('\n').filter((l) => l.trim() !== '').slice(-1)[0] ?? '';
-        throw engineFailed(`dependency-cruiser exited ${res.code} without output: ${why.trim()}`, 'run dependency-cruiser on its own and fix the reported error');
+        noticeProgram(ctx.notice, 'dependency-cruiser', res, shownRoots);
+        throw engineFailed(`dependency-cruiser exited ${res.code} without output`, 'run dependency-cruiser on its own and fix the error that its notices show');
       }
-      results.push({ findings: mapDepcruiseOutput(target.root, res.stdout, target.guardrails, excludes, forbidden), version, unknown: [] });
+      /** @param {string} message @param {string} instead */
+      const unreadable = (message, instead) => {
+        noticeProgram(ctx.notice, 'dependency-cruiser', res, shownRoots);
+        return engineFailed(message === 'dependency-cruiser did not print JSON' && res.code !== 0 ? `${message} (it exited ${res.code})` : message, instead);
+      };
+      results.push({ findings: mapDepcruiseOutput(target.root, res.stdout, target.guardrails, excludes, forbidden, unreadable), version, unknown: [] });
     } finally {
       wrapper.dispose();
     }

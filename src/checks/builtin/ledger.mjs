@@ -7,6 +7,7 @@ import { isOsError } from '../../base/process.mjs';
 import { validate } from '../../base/schema.mjs';
 import { parseJson } from '../../model/evidence.mjs';
 import { proofContext, replayProblem, requireFullHistory } from '../../model/proof.mjs';
+import { gitFailure } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
 /** @typedef {import('../../model/load.mjs').Model} Model */
@@ -76,13 +77,15 @@ function finding(line, subject, message, instead) {
 /**
  * @template T
  * @param {() => Promise<T>} work
+ * @param {(line: string) => void} notice
+ * @param {string} root
  * @returns {Promise<T>}
  */
-async function gitStep(work) {
+async function gitStep(work, notice, root) {
   try {
     return await work();
   } catch (err) {
-    if (err instanceof GitError) throw new ToolError('S2-TOOL', `git failed while checking the ledger: ${err.message}`, 'make sure git works in this repository and run again');
+    if (err instanceof GitError) throw gitFailure(err, 'checking the ledger', 'make sure git works in this repository and run again', notice, [root]);
     throw err;
   }
 }
@@ -260,10 +263,11 @@ async function catchProblem(ctx, guardrail, commit) {
  * @param {import('../../model/proof.mjs').ProofContext} ctx
  * @param {readonly Defect[]} defects
  * @param {readonly Guardrail[]} guardrails
+ * @param {(line: string) => void} notice gets the lines that a failed git command printed
  * @returns {Promise<{ findings: RawFinding[], unproven: Set<string> }>}
  */
-export async function checkDefects(ctx, defects, guardrails) {
-  return gitStep(() => judgeDefects(ctx, defects, guardrails));
+export async function checkDefects(ctx, defects, guardrails, notice) {
+  return gitStep(() => judgeDefects(ctx, defects, guardrails), notice, ctx.root);
 }
 
 /**
@@ -312,15 +316,16 @@ async function judgeDefects(ctx, defects, guardrails) {
  * evidence. A shallow clone is `[S2-HISTORY]` when there is a defect to judge.
  * @param {string} root
  * @param {Model} model
+ * @param {(line: string) => void} notice gets the lines that a failed git command printed
  * @returns {Promise<Ledger>}
  */
-export async function validateLedger(root, model) {
+export async function validateLedger(root, model, notice) {
   const { defects, findings } = readLedger(root);
   if (defects.length === 0) return { defects, findings, unproven: new Set() };
-  await gitStep(() => requireFullHistory(root));
-  const index = await gitStep(() => listIndex(root));
+  await gitStep(() => requireFullHistory(root), notice, root);
+  const index = await gitStep(() => listIndex(root), notice, root);
   const ctx = proofContext(root, { index, anchors: /** @type {string[]} */ (model.policy.anchors ?? []) });
-  const checked = await checkDefects(ctx, defects, model.guardrails);
+  const checked = await checkDefects(ctx, defects, model.guardrails, notice);
   return { defects, findings: [...findings, ...checked.findings], unproven: checked.unproven };
 }
 
@@ -330,7 +335,7 @@ export const check = {
   fixtures: false,
   async check(ctx) {
     if (!ctx.guardrails.some((g) => g.id === LEDGER_ID)) return { findings: [], version: 'builtin', unknown: [] };
-    const { findings } = await validateLedger(ctx.root, ctx.model);
+    const { findings } = await validateLedger(ctx.root, ctx.model, ctx.notice);
     return { findings, version: 'builtin', unknown: [] };
   },
 };

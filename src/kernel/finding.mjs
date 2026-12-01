@@ -2,6 +2,15 @@ import { compareStrings } from '../base/canonical-json.mjs';
 import { ToolError, valueText } from '../base/diagnostics.mjs';
 import { FingerprintInputError, findingPath, fingerprint, hasControlChar, normalizeSubject } from '../base/fingerprint.mjs';
 
+/**
+ * @param {string} path a path as a check gave it
+ * @returns {'absolute' | 'climbs' | null} whether it is absolute, climbs out with a `..` segment, or neither
+ */
+function outside(path) {
+  if (/^(?:[\\/]|[A-Za-z]:)/.test(path)) return 'absolute';
+  return path.split(/[\\/]/).includes('..') ? 'climbs' : null;
+}
+
 /** @typedef {import('../checks/index.mjs').RawFinding} RawFinding */
 
 /**
@@ -141,6 +150,9 @@ export function finalizeFindings(raw, guardrails) {
       ({ path, print } = located(r.guardrail, r.path, subject));
     } catch (err) {
       if (!(err instanceof FingerprintInputError)) throw err;
+      const where = outside(r.path);
+      if (where === 'absolute') throw engineFailed(`finding ${index} (${r.guardrail} ${JSON.stringify(r.path)}): its path lies outside the repository`, err);
+      if (where === 'climbs') throw engineFailed(`finding ${index} (${r.guardrail}): its path lies outside the repository`, err);
       throw engineFailed(`finding ${index} (${r.guardrail} ${JSON.stringify(r.path)}): ${err.message}`, err);
     }
     const instead = oneLine(r.instead);
