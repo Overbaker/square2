@@ -146,6 +146,28 @@ function unheldReason(value) {
 }
 
 /**
+ * Whether a string or a key of a parsed JSON document holds U+0000. Read without recursion.
+ * @param {unknown} doc
+ * @returns {boolean}
+ */
+function holdsNul(doc) {
+  /** @type {unknown[]} */
+  const stack = [doc];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (typeof v === 'string') {
+      if (v.includes('\0')) return true;
+    } else if (v !== null && typeof v === 'object') {
+      for (const [key, child] of Object.entries(v)) {
+        if (key.includes('\0')) return true;
+        stack.push(child);
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * SHA-256 of the canonical JSON of the policy, the guardrails (sorted by id) and the architecture.
  * The key `$schema` of the policy and of the architecture does not count.
  * @param {{ policy: unknown, guardrails: ReadonlyArray<{ id: string }>, architecture?: unknown }} model
@@ -225,6 +247,10 @@ export function readModelTexts(texts, opts = {}) {
     const parsed = parseJson(text);
     if (parsed.error) {
       fail(file, parsed.error.reason === 'syntax' ? `cannot be read as JSON: ${parsed.error.message}` : parsed.error.message, parsed.error.reason === 'syntax' ? INSTEAD.json : INSTEAD.schema);
+      continue;
+    }
+    if (holdsNul(parsed.doc)) {
+      fail(file, 'holds the character U+0000 (written as its JSON escape), which no argument of a program can hold', INSTEAD.schema);
       continue;
     }
     const problem = canonicalProblem(text, parsed.doc);

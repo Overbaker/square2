@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ALLOWED_ENV, ALLOWED_ENV_PREFIXES, DENIED_ENV, KILL_GRACE_MS, childEnv, mapConcurrent, run } from '../../src/base/process.mjs';
@@ -229,11 +229,13 @@ test('timedOut: a program that ends in time, and one that kills itself with anot
 });
 
 test('a timeoutMs that is no positive finite number rejects with a RangeError before anything starts', async () => {
-  const marker = join(mkdtempSync(join(tmpdir(), 'square2-limit-')), 'started');
+  const dir = mkdtempSync(join(tmpdir(), 'square2-limit-'));
+  const marker = join(dir, 'started');
   for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, /** @type {any} */ ('100')]) {
     await assert.rejects(run([process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'x')`], { cwd: process.cwd(), timeoutMs }), RangeError, String(timeoutMs));
   }
   assert.equal(existsSync(marker), false, 'a program started');
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('a program that catches SIGTERM and exits 3 after the limit is reported as stopped by SIGTERM', { timeout: 15_000 }, async () => {
