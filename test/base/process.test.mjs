@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { ALLOWED_ENV, ALLOWED_ENV_PREFIXES, DENIED_ENV, childEnv, mapConcurrent, run } from '../../src/base/process.mjs';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ALLOWED_ENV, ALLOWED_ENV_PREFIXES, DENIED_ENV, KILL_GRACE_MS, childEnv, mapConcurrent, run } from '../../src/base/process.mjs';
 
 const PRINT_ENV = 'process.stdout.write(JSON.stringify(Object.keys(process.env)))';
 const PRINT_ARGS = 'process.stdout.write(JSON.stringify(process.argv.slice(1)))';
@@ -165,11 +168,20 @@ test('input reaches standard input; the exit code and stderr come back', async (
   assert.deepEqual(res, { code: 3, signal: null, stdout: '', stderr: 'ABC' });
 });
 
-test('a timeout gives a result with a signal', async () => {
+test('a timeout gives a result with a signal', { timeout: 15_000 }, async () => {
   const res = await run([process.execPath, '-e', 'setTimeout(() => {}, 60_000)'], { cwd: process.cwd(), timeoutMs: 200 });
   assert.equal(res.code, null);
   assert.equal(typeof res.signal, 'string');
   assert.ok(res.signal);
+});
+
+test('a program that ignores SIGTERM still ends at the time limit', { timeout: 15_000 }, async () => {
+  const started = performance.now();
+  const res = await run([process.execPath, '-e', "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)"], { cwd: process.cwd(), timeoutMs: 1000 });
+  assert.ok(res.stdout.includes('ready'), 'the handler was not in place before the limit');
+  assert.equal(res.code, null);
+  assert.equal(res.signal, 'SIGKILL');
+  assert.ok(performance.now() - started < 10_000, 'the program ran on after the limit');
 });
 
 test('a missing program rejects with ENOENT', async () => {
@@ -189,4 +201,75 @@ test('mapConcurrent keeps input order and the limit', async () => {
   assert.deepEqual(out, [50, 10, 40, 20, 30]);
   assert.equal(peak, 2);
   assert.deepEqual(await mapConcurrent([], async () => 1), []);
+});
+
+test('timedOut: a program stopped by the time limit', { timeout: 15_000 }, async () => {
+  const res = await run([process.execPath, '-e', 'setTimeout(() => {}, 60_000)'], { cwd: process.cwd(), timeoutMs: 200 });
+  assert.equal(res.timedOut, true);
+  assert.equal(res.code, null);
+});
+
+test('timedOut: a program that catches SIGTERM and exits 0 after the limit is still a stop by the limit, never code 0', { timeout: 15_000 }, async () => {
+  const res = await run([process.execPath, '-e', "process.on('SIGTERM', () => process.exit(0)); console.log('ready'); setInterval(() => {}, 1000)"], { cwd: process.cwd(), timeoutMs: 1000 });
+  assert.ok(res.stdout.includes('ready'), 'the handler was not in place before the limit');
+  assert.equal(res.code, null);
+  assert.equal(res.signal, 'SIGTERM');
+  assert.equal(res.timedOut, true);
+});
+
+test('timedOut: a program that ends in time, and one that kills itself with another signal, did not time out', { timeout: 15_000 }, async () => {
+  const ok = await run([process.execPath, '-e', 'process.exit(4)'], { cwd: process.cwd(), timeoutMs: 30_000 });
+  assert.equal(ok.code, 4);
+  assert.equal(ok.timedOut ?? false, false);
+  assert.equal(Object.hasOwn(ok, 'timedOut'), false);
+  const killed = await run([process.execPath, '-e', "process.kill(process.pid, 'SIGKILL')"], { cwd: process.cwd(), timeoutMs: 30_000 });
+  assert.equal(killed.code, null);
+  assert.equal(killed.signal, 'SIGKILL');
+  assert.equal(killed.timedOut ?? false, false);
+});
+
+test('a timeoutMs that is no positive finite number rejects with a RangeError before anything starts', async () => {
+  const marker = join(mkdtempSync(join(tmpdir(), 'square2-limit-')), 'started');
+  for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, /** @type {any} */ ('100')]) {
+    await assert.rejects(run([process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'x')`], { cwd: process.cwd(), timeoutMs }), RangeError, String(timeoutMs));
+  }
+  assert.equal(existsSync(marker), false, 'a program started');
+});
+
+test('a program that catches SIGTERM and exits 3 after the limit is reported as stopped by SIGTERM', { timeout: 15_000 }, async () => {
+  const res = await run([process.execPath, '-e', "process.on('SIGTERM', () => process.exit(3)); console.log('ready'); setInterval(() => {}, 1000)"], { cwd: process.cwd(), timeoutMs: 1000 });
+  assert.ok(res.stdout.includes('ready'), 'the handler was not in place before the limit');
+  assert.deepEqual({ code: res.code, signal: res.signal, timedOut: res.timedOut }, { code: null, signal: 'SIGTERM', timedOut: true });
+});
+
+test('at the limit run returns within about a second, also when a child of the program still holds the output pipes', { timeout: 15_000 }, async () => {
+  const holder = "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); process.on('SIGTERM', () => process.exit(0)); console.log('ready'); setInterval(() => {}, 1000)";
+  const started = performance.now();
+  const res = await run([process.execPath, '-e', holder], { cwd: process.cwd(), timeoutMs: 1000 });
+  assert.ok(res.stdout.includes('ready'), 'the handler was not in place before the limit');
+  const took = performance.now() - started;
+  assert.equal(res.timedOut, true);
+  assert.equal(res.code, null);
+  assert.ok(took < 1000 + KILL_GRACE_MS + 1500, `run took ${took} ms`);
+  const ignoring = "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)";
+  const t0 = performance.now();
+  const hard = await run([process.execPath, '-e', ignoring], { cwd: process.cwd(), timeoutMs: 1000 });
+  assert.ok(hard.stdout.includes('ready'), 'the handler was not in place before the limit');
+  assert.equal(hard.signal, 'SIGKILL');
+  assert.ok(performance.now() - t0 < 1000 + KILL_GRACE_MS + 1500, 'run waited for the child that holds the pipes');
+});
+
+test('a program that ended in time while its child holds the pipes is no stop by the limit, and run returns at the limit', { timeout: 15_000 }, async () => {
+  const leaver = "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'inherit'], detached: false }).unref(); process.stdout.write('done'); process.exit(5)";
+  const started = performance.now();
+  const res = await run([process.execPath, '-e', leaver], { cwd: process.cwd(), timeoutMs: 400 });
+  assert.ok(performance.now() - started < 400 + 1500);
+  assert.deepEqual({ code: res.code, timedOut: res.timedOut ?? false, stdout: res.stdout }, { code: 5, timedOut: false, stdout: 'done' });
+});
+
+test('a timeoutMs above the largest timer value rejects with a RangeError before anything starts', { timeout: 15_000 }, async () => {
+  await assert.rejects(run([process.execPath, '-e', ''], { cwd: process.cwd(), timeoutMs: 3_000_000_000 }), RangeError);
+  await assert.rejects(run([process.execPath, '-e', ''], { cwd: process.cwd(), timeoutMs: 2_147_483_648 }), RangeError);
+  const ok = await run([process.execPath, '-e', 'process.exit(0)'], { cwd: process.cwd(), timeoutMs: 2_147_483_647 });
+  assert.deepEqual({ code: ok.code, timedOut: ok.timedOut ?? false }, { code: 0, timedOut: false });
 });

@@ -1,0 +1,25 @@
+{
+  "schema_version": 2,
+  "branch": "main",
+  "approvers": [
+    "approver-one"
+  ],
+  "protected": [
+    ".square2/**"
+  ],
+  "max_exception_ttl_days": 90,
+  "vendored_path": null,
+  "anchors": [
+    "docs/decisions.md"
+  ],
+  "generated": [
+    "apps/web/generated/**"
+  ],
+  "engines": {
+    "ruff": {
+      "command": [
+        "ruff"
+      ]
+    }
+  }
+}

@@ -319,10 +319,23 @@ export function snapshotDiff(before, after) {
  * @returns {Promise<string[]>}
  */
 export async function convertedLineEnds(root, paths) {
-  if (paths.length === 0) return [];
-  const r = await runGit(root, ['ls-files', '--eol', '-z', '--', ...paths]);
-  if (r.code !== 0) throw new GitError(`git ls-files --eol failed: ${r.stderr.trim()}`, { code: r.code, stderr: r.stderr });
-  return r.stdout.split('\0').filter((rec) => /\bi\/lf\b/.test(rec) && /\bw\/(?:crlf|mixed)\b/.test(rec)).map((rec) => rec.slice(rec.indexOf('\t') + 1)).sort();
+  /** @type {Set<string>} */
+  const out = new Set();
+  for (let start = 0; start < paths.length;) {
+    let end = start;
+    let size = 0;
+    while (end < paths.length && (end === start || size + /** @type {string} */ (paths[end]).length < 64 * 1024)) size += /** @type {string} */ (paths[end++]).length + 1;
+    const r = await runGit(root, ['ls-files', '--eol', '-z', '--', ...paths.slice(start, end)]);
+    if (r.code !== 0) throw new GitError(`git ls-files --eol failed: ${r.stderr.trim()}`, { code: r.code, stderr: r.stderr });
+    for (const rec of r.stdout.split('\0')) {
+      const tab = rec.indexOf('\t');
+      if (tab < 0) continue;
+      const info = rec.slice(0, tab);
+      if (/\bi\/lf\b/.test(info) && /\bw\/(?:crlf|mixed)\b/.test(info)) out.add(rec.slice(tab + 1));
+    }
+    start = end;
+  }
+  return [...out].sort();
 }
 
 /**

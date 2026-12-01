@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:square2:schema:ledger-line:v1",
+  "title": "Defect ledger line",
+  "description": "One recorded defect: the commit that introduced it, the commit that fixed it, the layer that should catch its class, what caught it, and the correction the fix made.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "introducing",
+    "fix",
+    "class",
+    "caught_by",
+    "correction",
+    "summary"
+  ],
+  "properties": {
+    "id": {
+      "description": "Stable defect number.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "introducing": {
+      "description": "First commit whose tree has the defect.",
+      "$ref": "#/$defs/sha"
+    },
+    "fix": {
+      "description": "Commit that fixed it; a descendant of the introducing commit.",
+      "$ref": "#/$defs/sha"
+    },
+    "class": {
+      "description": "The layer whose job is to catch this kind of defect.",
+      "enum": [
+        "gate",
+        "human",
+        "review",
+        "tests"
+      ]
+    },
+    "caught_by": {
+      "description": "What detected the defect before it did harm: guardrail ids of the model (a gate guardrail counts when its tracked replay report fires on the introducing commit), or tests, review, human for a detection outside the guardrails. Empty: it escaped and was found through its effects.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?:[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+|[a-z0-9]+)$"
+      }
+    },
+    "correction": {
+      "description": "What the fix commit added against recurrence (the Correction trailer vocabulary).",
+      "type": "string",
+      "pattern": "^(?:test|rule|type|codegen|none\\([^()]+\\))$"
+    },
+    "summary": {
+      "$ref": "#/$defs/text"
+    },
+    "note": {
+      "$ref": "#/$defs/text"
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "sha": {
+      "description": "A commit id, abbreviated or full (SHA-1 or SHA-256 object format).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,64}$"
+    }
+  }
+}

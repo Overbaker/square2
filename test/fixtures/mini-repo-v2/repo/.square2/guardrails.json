@@ -1,0 +1,152 @@
+{
+  "schema_version": 2,
+  "guardrails": [
+    {
+      "id": "S2-DEP-NO-VENDOR",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "platform",
+      "law": "Application code does not import vendor SDKs.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#s2-dep-no-vendor"
+      },
+      "check": {
+        "engine": "depcruise"
+      },
+      "scope": [
+        "apps/**"
+      ],
+      "exclude": [
+        "**/test/**"
+      ],
+      "instead": "use the platform adapters instead of vendor SDKs"
+    },
+    {
+      "id": "S2-LINT-NO-CONSOLE",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "platform",
+      "law": "Application code logs through the logger, not the console.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#s2-lint-no-console"
+      },
+      "check": {
+        "engine": "eslint",
+        "options": {
+          "rule": "no-console"
+        }
+      },
+      "scope": [
+        "apps/**"
+      ],
+      "instead": "use the logger"
+    },
+    {
+      "id": "S2-PY-BANNED-IMPORT",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "platform",
+      "law": "Python code uses the shared http client.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#s2-py-banned-import"
+      },
+      "check": {
+        "engine": "ruff",
+        "options": {
+          "select": [
+            "TID251"
+          ]
+        }
+      },
+      "scope": [
+        "python/**"
+      ],
+      "instead": "use the shared http client"
+    },
+    {
+      "id": "S2-ROUTE-LANES",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 2,
+      "owner": "platform",
+      "law": "Every published (message, lane) pair has a router entry.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#s2-route-lanes"
+      },
+      "check": {
+        "engine": "command",
+        "options": {
+          "argv": [
+            "node",
+            "scripts/check-routes.mjs",
+            "{root}"
+          ]
+        }
+      },
+      "scope": [
+        "routes/**"
+      ],
+      "instead": "add a router entry for the published (message, lane) pair"
+    },
+    {
+      "id": "S2-SUPPRESS-BARE",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 3,
+      "owner": "platform",
+      "law": "Every suppression says why.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#s2-suppress-bare"
+      },
+      "check": {
+        "engine": "suppressions"
+      },
+      "scope": [
+        "apps/**",
+        "python/**"
+      ],
+      "instead": "add the reason after the codes (-- why), or fix the cause",
+      "require_reason": true
+    },
+    {
+      "id": "S2-SUPPRESS-UNREGISTERED",
+      "kind": "engine",
+      "state": "enforce",
+      "layer": "gate",
+      "class": "invariant",
+      "level": 3,
+      "owner": "platform",
+      "law": "A suppression is registered as an exception.",
+      "proof": {
+        "kind": "decision",
+        "anchor": "docs/decisions.md#s2-suppress-unregistered"
+      },
+      "check": {
+        "engine": "suppressions"
+      },
+      "scope": [
+        "apps/**",
+        "python/**"
+      ],
+      "instead": "fix the cause, or register an exception in .square2/exceptions.json"
+    }
+  ]
+}

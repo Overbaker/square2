@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { MODEL_FILES, formatModelFile } from '../../src/model/load.mjs';
@@ -138,7 +138,7 @@ export function cleanup() {
  * @returns {string}
  */
 export function tempDir(prefix = 'square2-model-') {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   temps.push(dir);
   return dir;
 }

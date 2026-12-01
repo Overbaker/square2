@@ -33,41 +33,81 @@ export function childEnv(env = process.env, extra = {}) {
 }
 
 /**
- * @typedef {{ code: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string }} RunResult
+ * @typedef {{ code: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string, timedOut?: boolean }} RunResult
+ *   timedOut: true when the time limit passed before the program ended
  * @typedef {{ cwd: string, input?: string, timeoutMs?: number, extraEnv?: Record<string, string | undefined>, maxBuffer?: number }} RunOptions
  * @typedef {(argv: string[], opts: RunOptions) => Promise<RunResult>} Run
  */
 
+/** The longest time limit a timer can hold. */
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/** How long a program may outlive the first signal of the time limit before it gets SIGKILL. */
+export const KILL_GRACE_MS = 1000;
+
 /**
  * Run argv without a shell, with the allow-listed environment. A program that
- * cannot be started rejects with its error (`code: 'ENOENT'` when it is missing).
+ * cannot be started rejects with its error (`code: 'ENOENT'` when it is missing);
+ * a `timeoutMs` that is no positive number up to MAX_TIMEOUT_MS rejects with a
+ * RangeError before anything starts. When the time limit passes while the program runs, it
+ * gets SIGTERM and the output pipes are closed on this side; when it still runs
+ * KILL_GRACE_MS later it gets SIGKILL, which it cannot ignore. The result of a
+ * program stopped by the limit is always `{ code: null, signal, timedOut: true }`,
+ * with the signal that ended it, or SIGTERM when it ended with an exit code.
  * @type {Run}
  */
 export function run(argv, opts) {
+  const limit = opts.timeoutMs ?? 300_000;
+  if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0 || limit > MAX_TIMEOUT_MS) {
+    return Promise.reject(new RangeError(`timeoutMs must be a positive number of milliseconds up to ${MAX_TIMEOUT_MS}, not ${String(limit)}`));
+  }
   return new Promise((resolve, reject) => {
+    /** @type {NodeJS.Timeout | undefined} */
+    let hard;
+    /** @type {NodeJS.Timeout | undefined} */
+    let soft;
+    let timedOut = false;
+    let exited = false;
+    const clear = () => {
+      clearTimeout(soft);
+      clearTimeout(hard);
+    };
+    /** @param {Omit<RunResult, 'timedOut'>} r */
+    const done = (r) => resolve(timedOut ? { ...r, code: null, signal: r.signal ?? 'SIGTERM', timedOut: true } : r);
     const child = execFile(
       argv[0],
       argv.slice(1),
-      { cwd: opts.cwd, env: childEnv(process.env, opts.extraEnv ?? {}), encoding: 'utf8', maxBuffer: opts.maxBuffer ?? 512 * 1024 * 1024, timeout: opts.timeoutMs ?? 300_000, windowsHide: true, shell: false },
+      { cwd: opts.cwd, env: childEnv(process.env, opts.extraEnv ?? {}), encoding: 'utf8', maxBuffer: opts.maxBuffer ?? 512 * 1024 * 1024, windowsHide: true, shell: false },
       (err, stdout, stderr) => {
+        clear();
         const e = /** @type {any} */ (err);
         const out = typeof stdout === 'string' ? stdout : '';
         const errText = typeof stderr === 'string' ? stderr : '';
         if (!e) {
-          resolve({ code: 0, signal: null, stdout: out, stderr: errText });
+          done({ code: 0, signal: null, stdout: out, stderr: errText });
           return;
         }
         if (typeof e.code === 'number') {
-          resolve({ code: e.code, signal: e.signal ?? null, stdout: out, stderr: errText });
+          done({ code: e.code, signal: e.signal ?? null, stdout: out, stderr: errText });
           return;
         }
         if ((e.code === null || e.code === undefined) && e.signal) {
-          resolve({ code: null, signal: e.signal, stdout: out, stderr: errText });
+          done({ code: null, signal: e.signal, stdout: out, stderr: errText });
           return;
         }
         reject(e);
       },
     );
+    child.on('exit', () => { exited = true; });
+    soft = setTimeout(() => {
+      if (!exited) {
+        timedOut = true;
+        child.kill('SIGTERM');
+        hard = setTimeout(() => { child.kill('SIGKILL'); }, KILL_GRACE_MS);
+      }
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }, limit);
     child.stdin?.on('error', () => {});
     if (opts.input !== undefined) child.stdin?.end(opts.input);
     else child.stdin?.end();

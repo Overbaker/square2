@@ -1,0 +1,182 @@
+{
+  "base_sha": null,
+  "command": "check",
+  "diagnostics": [],
+  "engine_versions": {
+    "command": "command",
+    "depcruise": "fake-depcruise 0.0.0-fake",
+    "eslint": "fake-eslint 0.0.0-fake",
+    "ruff": "ruff 0.0.0-fake",
+    "suppressions": "typescript 5.9.3"
+  },
+  "exit_code": 0,
+  "expired_exceptions": [],
+  "findings": [
+    {
+      "class": "baselined",
+      "fingerprint": "df31969ed5ed882af1608d6e6c63999344e022aa99f682a2c457c57697eaf622",
+      "guardrail": "S2-DEP-NO-VENDOR",
+      "instead": "use the platform adapters instead of vendor SDKs",
+      "line": null,
+      "message": "imports pg",
+      "occurrence": 0,
+      "path": "apps/web/src/db.ts",
+      "subject": "pg"
+    },
+    {
+      "class": "baselined",
+      "fingerprint": "b743560504021bca5299b7b4fda297f60bc2eeb77918aa04db2dd614aab5c9ef",
+      "guardrail": "S2-PY-BANNED-IMPORT",
+      "instead": "use the shared http client",
+      "line": 2,
+      "message": "TID251 `requests` is banned: use the shared client",
+      "occurrence": 0,
+      "path": "python/pkg/mod.py",
+      "subject": "TID251 `requests` is banned: use the shared client"
+    },
+    {
+      "class": "baselined",
+      "fingerprint": "4724d71e35e762dada6d4a0fac3d3dea54e4bbc0a9d333aa22c1eec529f0bc31",
+      "guardrail": "S2-SUPPRESS-BARE",
+      "instead": "add the reason after the codes (-- why), or fix the cause",
+      "line": 1,
+      "message": "has suppression eslint-disable without a reason",
+      "occurrence": 0,
+      "path": "apps/web/legacy/old.ts",
+      "subject": "eslint-disable"
+    },
+    {
+      "class": "baselined",
+      "fingerprint": "c1ceb80b704e2eb5f62deb7873ac8372e9c4ec75aefc25c1737aa25ac41c1fec",
+      "guardrail": "S2-SUPPRESS-BARE",
+      "instead": "add the reason after the codes (-- why), or fix the cause",
+      "line": 9,
+      "message": "has suppression @ts-ignore without a reason",
+      "occurrence": 0,
+      "path": "apps/web/src/index.ts",
+      "subject": "@ts-ignore"
+    },
+    {
+      "class": "excepted",
+      "exception": "E-0001",
+      "fingerprint": "7b2c2d95c27736d92a4c6544524297ae00566636c2dabe02fb58b86ad4d2e309",
+      "guardrail": "S2-SUPPRESS-UNREGISTERED",
+      "instead": "fix the cause, or register an exception in .square2/exceptions.json",
+      "line": 1,
+      "message": "has suppression eslint-disable",
+      "occurrence": 0,
+      "path": "apps/web/legacy/old.ts",
+      "subject": "eslint-disable"
+    },
+    {
+      "class": "baselined",
+      "fingerprint": "fe842afbb57ac7fea8842fe5bd47a53cb1dcd31d8046866622d7f14232f0afdf",
+      "guardrail": "S2-SUPPRESS-UNREGISTERED",
+      "instead": "fix the cause, or register an exception in .square2/exceptions.json",
+      "line": 6,
+      "message": "has suppression eslint-disable-next-line no-console",
+      "occurrence": 0,
+      "path": "apps/web/src/index.ts",
+      "subject": "eslint-disable-next-line no-console"
+    },
+    {
+      "class": "baselined",
+      "fingerprint": "d060a58ac4832b86d237c78430b9e833547bf60fcfa7e8e3f8fc9d80414506d5",
+      "guardrail": "S2-SUPPRESS-UNREGISTERED",
+      "instead": "fix the cause, or register an exception in .square2/exceptions.json",
+      "line": 9,
+      "message": "has suppression @ts-ignore",
+      "occurrence": 0,
+      "path": "apps/web/src/index.ts",
+      "subject": "@ts-ignore"
+    },
+    {
+      "class": "baselined",
+      "fingerprint": "44b65cf20f9643162a9f43e696aa41dbcd270742dd0bffd9917a97d692ed8f6e",
+      "guardrail": "S2-SUPPRESS-UNREGISTERED",
+      "instead": "fix the cause, or register an exception in .square2/exceptions.json",
+      "line": 8,
+      "message": "has suppression noqa BLE001",
+      "occurrence": 0,
+      "path": "python/pkg/mod.py",
+      "subject": "noqa BLE001"
+    }
+  ],
+  "guardrails": {
+    "S2-DEP-NO-VENDOR": {
+      "advisory": 0,
+      "baselined": 1,
+      "excepted": 0,
+      "hits": 1,
+      "new": 0,
+      "state": "enforce",
+      "unknown": false
+    },
+    "S2-LINT-NO-CONSOLE": {
+      "advisory": 0,
+      "baselined": 0,
+      "excepted": 0,
+      "hits": 0,
+      "new": 0,
+      "state": "enforce",
+      "unknown": false
+    },
+    "S2-PY-BANNED-IMPORT": {
+      "advisory": 0,
+      "baselined": 1,
+      "excepted": 0,
+      "hits": 1,
+      "new": 0,
+      "state": "enforce",
+      "unknown": false
+    },
+    "S2-ROUTE-LANES": {
+      "advisory": 0,
+      "baselined": 0,
+      "excepted": 0,
+      "hits": 0,
+      "new": 0,
+      "state": "enforce",
+      "unknown": false
+    },
+    "S2-SUPPRESS-BARE": {
+      "advisory": 0,
+      "baselined": 2,
+      "excepted": 0,
+      "hits": 2,
+      "new": 0,
+      "state": "enforce",
+      "unknown": false
+    },
+    "S2-SUPPRESS-UNREGISTERED": {
+      "advisory": 0,
+      "baselined": 3,
+      "excepted": 1,
+      "hits": 4,
+      "new": 0,
+      "state": "enforce",
+      "unknown": false
+    }
+  },
+  "head_sha": "ccb90204f785498b4553b06293fd07df3830645d",
+  "model_digest": "ce91e74b7b2e222bf62789bf661a0116e476eae6bbced7cefb4757082f94b97a",
+  "plan": {
+    "guardrails": [
+      "S2-DEP-NO-VENDOR",
+      "S2-LINT-NO-CONSOLE",
+      "S2-PY-BANNED-IMPORT",
+      "S2-ROUTE-LANES",
+      "S2-SUPPRESS-BARE",
+      "S2-SUPPRESS-UNREGISTERED"
+    ],
+    "mode": "all",
+    "only": []
+  },
+  "policy": null,
+  "schema_version": 2,
+  "stale": [],
+  "today": "2026-11-30",
+  "tool": {
+    "version": "0.1.2"
+  }
+}

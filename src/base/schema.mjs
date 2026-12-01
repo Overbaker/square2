@@ -113,8 +113,11 @@ function check(value, schema, root, pointer, errors) {
   }
   if (t === 'string') {
     const s = /** @type {string} */ (value);
-    if (typeof schema.minLength === 'number' && [...s].length < schema.minLength) errors.push({ pointer, message: `must have at least ${schema.minLength} characters` });
-    if (typeof schema.pattern === 'string' && !new RegExp(schema.pattern, 'u').test(s)) errors.push({ pointer, message: `must match ${schema.pattern}` });
+    if (typeof schema.minLength === 'number' && shorterThan(s, schema.minLength)) errors.push({ pointer, message: `must have at least ${schema.minLength} characters` });
+    if (typeof schema.pattern === 'string') {
+      if (s.length > 2 * MAX_PATTERN_INPUT || (s.length > MAX_PATTERN_INPUT && moreCodePoints(s, MAX_PATTERN_INPUT))) errors.push({ pointer, message: `must have at most ${MAX_PATTERN_INPUT} characters` });
+      else if (!new RegExp(schema.pattern, 'u').test(s)) errors.push({ pointer, message: `must match ${schema.pattern}` });
+    }
   }
   if (t === 'integer' || t === 'number') {
     const n = /** @type {number} */ (value);
@@ -175,6 +178,38 @@ function describeAlternatives(value, alternatives, root, pointer, kind) {
   const first = alternatives.map((sub) => validate(value, sub, root, pointer)[0]).filter(Boolean);
   const hints = first.map((e) => `${/** @type {SchemaError} */ (e).pointer || '/'} ${/** @type {SchemaError} */ (e).message}`);
   return `must match ${kind} of ${alternatives.length} alternatives (${hints.join('; ')})`;
+}
+
+/** The longest text a pattern runs on; a longer text is an error of its own. */
+export const MAX_PATTERN_INPUT = 1_048_576;
+
+/**
+ * @param {string} s
+ * @param {number} limit
+ * @returns {boolean} whether the text has more than `limit` code points; counting stops past the limit
+ */
+function moreCodePoints(s, limit) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) i++;
+    }
+    if (++n > limit) return true;
+  }
+  return false;
+}
+
+/**
+ * @param {string} s
+ * @param {number} min
+ * @returns {boolean} whether the text has fewer than `min` code points
+ */
+function shorterThan(s, min) {
+  if (s.length < min) return true;
+  if (s.length >= 2 * min) return false;
+  return !moreCodePoints(s, min - 1);
 }
 
 /**

@@ -1,0 +1,29 @@
+{
+  "modules": [
+    {
+      "source": "src/a.ts",
+      "dependencies": [
+        {
+          "module": "@lib/db",
+          "resolved": "lib/db.ts",
+          "dependencyTypes": [
+            "aliased",
+            "aliased-tsconfig",
+            "aliased-tsconfig-base-url",
+            "local",
+            "import"
+          ],
+          "couldNotResolve": false,
+          "valid": true
+        }
+      ]
+    },
+    {
+      "source": "lib/db.ts",
+      "dependencies": []
+    }
+  ],
+  "summary": {
+    "violations": []
+  }
+}

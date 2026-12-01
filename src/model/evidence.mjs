@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { compareStrings } from '../base/canonical-json.mjs';
 import { daysBetween, isIsoDate } from '../base/clock.mjs';
-import { PathError, fingerprint, hasControlChar, normalizeSubject, toPosixPath } from '../base/fingerprint.mjs';
+import { PathError, findingPath, fingerprint, hasControlChar, normalizeSubject, toPosixPath } from '../base/fingerprint.mjs';
 import { globHasLiteral, globProblem } from '../base/glob.mjs';
 import { validate } from '../base/schema.mjs';
 
@@ -229,7 +229,7 @@ export function parseBaseline(text) {
     else if (e.subject !== normalizeSubject(e.subject)) problems.push(`${at} subject is not normalized`);
     let posix = null;
     try {
-      posix = toPosixPath(e.path);
+      posix = findingPath(e.path);
     } catch (err) {
       if (!(err instanceof PathError)) throw err;
       problems.push(`${at} ${err.message}`);

@@ -462,6 +462,25 @@ export function matchGlob(path, glob) {
 }
 
 /**
+ * @param {string} directory POSIX, repository-relative, without a trailing `/`
+ * @param {string} glob
+ * @returns {boolean} whether some path below the directory can match the glob: the matcher is still
+ * alive after it read `directory/`
+ */
+export function globCanMatchBelow(directory, glob) {
+  matchGlob('', glob);
+  const m = /** @type {Matcher} */ (byText.get(glob));
+  const text = `${directory}/`;
+  let set = m.start;
+  for (let i = 0; i < text.length; i++) {
+    if (set.ids.length === 0) return false;
+    const code = text.charCodeAt(i);
+    set = set.next.get(code) ?? step(m, set, code);
+  }
+  return set.ids.some((s) => /** @type {State} */ (m.states[s]).kind === 'test');
+}
+
+/**
  * @param {string} path
  * @param {readonly string[]} globs
  * @returns {boolean}
@@ -476,6 +495,132 @@ export function matchAny(path, globs) {
  */
 export function isPattern(glob) {
   return /[*?[{]/.test(glob);
+}
+
+/** Characters tried for `?`, `*` and a class, in three groups: letters, digits, the other printable ASCII characters but `/` (the space last). */
+const EXAMPLE_GROUPS = (() => {
+  const letters = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+  const digits = [...'0123456789'];
+  const others = [];
+  for (let c = 0x21; c < 0x7f; c++) {
+    const ch = String.fromCharCode(c);
+    if (ch !== '/' && !letters.includes(ch) && !digits.includes(ch)) others.push(ch);
+  }
+  others.push(' ');
+  return [letters, digits, others];
+})();
+
+/** Most complete texts, and most steps, that one call of globExamples looks at. */
+const MAX_EXAMPLE_TEXTS = 1024;
+const MAX_EXAMPLE_STEPS = 20_000;
+
+/** @type {Map<string, Token[]>} the tokens of each glob that globExamples has read */
+const exampleTokens = new Map();
+
+/**
+ * @param {(ch: string) => boolean} fits
+ * @returns {string[]} up to three characters that fit: the first letter, digit and other character
+ */
+function exampleChars(fits) {
+  return EXAMPLE_GROUPS.flatMap((group) => {
+    const ch = group.find(fits);
+    return ch === undefined ? [] : [ch];
+  });
+}
+
+/**
+ * @param {Token} t a token other than a brace group
+ * @returns {string[]} the texts that the token gives, in order
+ */
+function tokenExamples(t) {
+  if (t.kind === 'lit') return [t.ch];
+  if (t.kind === 'globstar') return t.end ? ['', ...exampleChars(() => true)] : [''];
+  if (t.kind === 'any' || t.kind === 'star') return exampleChars(() => true);
+  if (t.kind === 'class') {
+    const re = new RegExp(`^${classSource(t)}$`);
+    return exampleChars((c) => re.test(c));
+  }
+  return [];
+}
+
+/**
+ * @param {string} text
+ * @returns {boolean} whether the text is a repository path: not empty, no leading `/`, no empty, `.` or `..` segment
+ */
+function isRepositoryPath(text) {
+  return text !== '' && text.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
+}
+
+/**
+ * Where an example is built: the token `i` of `tokens`, then the rest of `next`.
+ * @typedef {{ tokens: Token[], i: number, next: Place | null }} Place
+ */
+
+/**
+ * The texts of a token sequence, depth first, the choices in order, built one at a time with an
+ * explicit stack; a brace group continues with the rest of the sequence, which is shared, not copied.
+ * @param {Token[]} tokens
+ * @param {{ texts: number, steps: number }} budget
+ * @returns {Generator<string>}
+ */
+function* expandExamples(tokens, budget) {
+  /** @type {{ place: Place | null, prefix: string }[]} */
+  const stack = [{ place: { tokens, i: 0, next: null }, prefix: '' }];
+  while (stack.length > 0 && budget.texts > 0 && budget.steps > 0) {
+    budget.steps--;
+    let { place, prefix } = /** @type {{ place: Place | null, prefix: string }} */ (stack.pop());
+    while (place !== null && place.i === place.tokens.length) place = place.next;
+    if (place === null) {
+      budget.texts--;
+      yield prefix;
+      continue;
+    }
+    const t = /** @type {Token} */ (place.tokens[place.i]);
+    const after = { tokens: place.tokens, i: place.i + 1, next: place.next };
+    if (t.kind === 'alt') {
+      for (let k = t.alternatives.length - 1; k >= 0; k--) {
+        stack.push({ place: { tokens: /** @type {Token[]} */ (t.alternatives[k]), i: 0, next: after }, prefix });
+      }
+      continue;
+    }
+    const options = tokenExamples(t);
+    for (let k = options.length - 1; k >= 0; k--) {
+      const text = prefix + options[k];
+      if (text.startsWith('/') || text.includes('//')) continue;
+      stack.push({ place: after, prefix: text });
+    }
+  }
+}
+
+/**
+ * Up to `limit` repository paths that the glob matches, each checked with the matcher, in a stable
+ * order: a literal gives itself; `?`, `*` and a class give up to three characters that fit (a
+ * letter, a digit, another printable character); a class with `+` gives one of them once; a `**`
+ * segment gives no segment (at the end of the glob, also one segment); each alternative of a brace
+ * group gives its own examples, in order. No example holds an empty, `.` or `..` segment.
+ * @param {string} glob
+ * @param {number} [limit]
+ * @returns {string[]}
+ */
+export function globExamples(glob, limit = 16) {
+  const problem = globProblem(glob);
+  if (problem) throw new GlobError(`glob "${glob}" ${problem}`);
+  const key = stripDot(glob);
+  let tokens = exampleTokens.get(key);
+  if (tokens === undefined) {
+    tokens = parse(collapseGlobstars(key));
+    exampleTokens.set(key, tokens);
+  }
+  /** @type {string[]} */
+  const out = [];
+  if (limit < 1) return out;
+  for (const text of expandExamples(tokens, { texts: MAX_EXAMPLE_TEXTS, steps: MAX_EXAMPLE_STEPS })) {
+    if (!out.includes(text) && isRepositoryPath(text) && matchGlob(text, glob)) {
+      out.push(text);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
 }
 
 /**

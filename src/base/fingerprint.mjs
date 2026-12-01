@@ -64,6 +64,18 @@ export function toPosixPath(path) {
   return segs.join('/');
 }
 
+/** The path of a finding about the whole repository. */
+export const REPOSITORY_PATH = '.';
+
+/**
+ * The path of a finding: REPOSITORY_PATH for exactly that text, else toPosixPath of the text.
+ * @param {string} path
+ * @returns {string}
+ */
+export function findingPath(path) {
+  return path === REPOSITORY_PATH ? REPOSITORY_PATH : toPosixPath(path);
+}
+
 /**
  * sha256(rule_id \0 posix path \0 normalized subject). Line numbers never participate.
  * @param {string} ruleId
@@ -76,5 +88,5 @@ export function fingerprint(ruleId, path, subject) {
   if (hasControlChar(ruleId)) throw new FingerprintInputError(`control character in rule id: ${JSON.stringify(ruleId)}`);
   const normalized = normalizeSubject(subject);
   if (hasControlChar(normalized)) throw new FingerprintInputError(`control character in subject: ${JSON.stringify(normalized)}`);
-  return sha256Hex(ruleId + '\0' + toPosixPath(path) + '\0' + normalized);
+  return sha256Hex(ruleId + '\0' + findingPath(path) + '\0' + normalized);
 }

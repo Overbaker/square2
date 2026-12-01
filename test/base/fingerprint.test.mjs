@@ -115,3 +115,19 @@ test('fingerprint rejects C0 control characters in id, path and subject', () => 
   assert.throws(() => fingerprint('S2-A-B', 'a.ts', 'x\u001fy'), FingerprintInputError);
   assert.match(fingerprint('S2-A-B', 'a.ts', 'tab\tand\nnewline are whitespace'), /^[0-9a-f]{64}$/);
 });
+
+test('the repository path "." has a pinned fingerprint; toPosixPath still refuses it', async () => {
+  const { REPOSITORY_PATH, findingPath } = await import('../../src/base/fingerprint.mjs');
+  assert.equal(REPOSITORY_PATH, '.');
+  assert.equal(fingerprint('S2-A-B', '.', 'pg'), 'ff3696a168063386b796a1fd88b1d1f20e60a5e0d03d97ea34a70141efe3969e');
+  assert.equal(fingerprint('S2-A-B', '.', '  pg '), sha256Hex('S2-A-B\0.\0pg'));
+  assert.throws(() => toPosixPath('.'), PathError);
+  assert.equal(findingPath('.'), '.');
+  assert.equal(findingPath('./src//a.ts'), 'src/a.ts');
+  assert.equal(findingPath('...'), '...');
+  for (const p of ['./', './.', '/.', '//./.', '\\.', '..', '../..', './..', '']) {
+    assert.throws(() => findingPath(p), PathError, JSON.stringify(p));
+    assert.throws(() => fingerprint('S2-A-B', p, 'pg'), PathError, JSON.stringify(p));
+  }
+  assert.equal(fingerprint('S2-A-B', 'src/a.ts', 'pg'), '38df6f0146579dbef041fcb807457a820470b85746167400cfae00f2d3fb1b7c');
+});

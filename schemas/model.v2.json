@@ -137,11 +137,11 @@
           },
           "properties": {
             "check": {
-              "$ref": "#/$defs/text",
+              "$ref": "#/$defs/line",
               "x-policy": "description"
             },
             "generate": {
-              "$ref": "#/$defs/text",
+              "$ref": "#/$defs/line",
               "x-policy": "description"
             }
           }
@@ -385,7 +385,7 @@
           ]
         },
         "command": {
-          "$ref": "#/$defs/text",
+          "$ref": "#/$defs/line",
           "x-policy": "description"
         }
       }
@@ -702,6 +702,17 @@
       "type": "string",
       "minLength": 1,
       "pattern": "\\S"
+    },
+    "line": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "\\S"
+        },
+        {
+          "pattern": "^[^\\n\\r\\u2028\\u2029]*$"
+        }
+      ]
     },
     "id": {
       "type": "string",

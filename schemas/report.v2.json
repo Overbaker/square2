@@ -1,0 +1,421 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:square2:schema:report:v2",
+  "title": "square2 report",
+  "description": "The report of check and judge, written only with --report. For every guardrail, hits = new + baselined + excepted + advisory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "command",
+    "tool",
+    "head_sha",
+    "base_sha",
+    "model_digest",
+    "plan",
+    "today",
+    "exit_code",
+    "guardrails",
+    "findings",
+    "stale",
+    "expired_exceptions",
+    "engine_versions",
+    "diagnostics",
+    "policy"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "command": {
+      "enum": [
+        "check",
+        "judge"
+      ]
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "head_sha": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "base_sha": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "only",
+        "guardrails"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "all",
+            "only"
+          ]
+        },
+        "only": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "guardrails": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "today": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        2
+      ]
+    },
+    "guardrails": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/stats"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "stale": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/stale"
+      }
+    },
+    "expired_exceptions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "engine_versions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\n\\r\\u2028\\u2029]*$"
+      }
+    },
+    "policy": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/policy"
+        }
+      ]
+    }
+  },
+  "anyOf": [
+    {
+      "properties": {
+        "command": {
+          "const": "check"
+        },
+        "policy": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "judge"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "hits",
+        "new",
+        "baselined",
+        "excepted",
+        "advisory",
+        "unknown"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "proposed",
+            "observe",
+            "enforce",
+            "demoted",
+            "retired"
+          ]
+        },
+        "hits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "baselined": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "excepted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "advisory": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "boolean"
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "guardrail",
+        "path",
+        "subject",
+        "line",
+        "message",
+        "instead",
+        "fingerprint",
+        "occurrence",
+        "class"
+      ],
+      "properties": {
+        "guardrail": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subject": {
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ]
+        },
+        "message": {
+          "type": "string",
+          "pattern": "^[^\\n\\r\\u2028\\u2029]*$"
+        },
+        "instead": {
+          "type": "string",
+          "pattern": "^[^\\n\\r\\u2028\\u2029]*$"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "occurrence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "class": {
+          "enum": [
+            "new",
+            "baselined",
+            "excepted",
+            "advisory"
+          ]
+        },
+        "exception": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "class": {
+              "const": "excepted"
+            }
+          },
+          "required": [
+            "exception"
+          ]
+        },
+        {
+          "properties": {
+            "class": {
+              "enum": [
+                "new",
+                "baselined",
+                "advisory"
+              ]
+            }
+          },
+          "not": {
+            "required": [
+              "exception"
+            ]
+          }
+        }
+      ]
+    },
+    "stale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fingerprint",
+        "guardrail",
+        "path",
+        "subject",
+        "count",
+        "found"
+      ],
+      "properties": {
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "guardrail": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subject": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "found": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base",
+        "head",
+        "merged_tree",
+        "adoption",
+        "changes",
+        "digest",
+        "approval"
+      ],
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "merged_tree": {
+          "type": "string"
+        },
+        "adoption": {
+          "type": "boolean"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/change"
+          }
+        },
+        "digest": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          ]
+        },
+        "approval": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "change": {
+      "description": "[key, before, after]; a missing side is null.",
+      "type": "array",
+      "minItems": 3,
+      "not": {
+        "type": "array",
+        "minItems": 4
+      }
+    }
+  }
+}

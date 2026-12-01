@@ -1,0 +1,41 @@
+{
+  "modules": [
+    {
+      "source": "src/a.ts",
+      "dependencies": [
+        {
+          "module": "@lib/db",
+          "resolved": "@lib/db",
+          "dependencyTypes": [
+            "unknown"
+          ],
+          "couldNotResolve": true,
+          "valid": false,
+          "rules": [
+            {
+              "severity": "error",
+              "name": "no-db"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source": "@lib/db",
+      "dependencies": []
+    }
+  ],
+  "summary": {
+    "violations": [
+      {
+        "from": "src/a.ts",
+        "to": "@lib/db",
+        "unresolvedTo": "@lib/db",
+        "rule": {
+          "severity": "error",
+          "name": "no-db"
+        }
+      }
+    ]
+  }
+}

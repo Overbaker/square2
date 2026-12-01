@@ -468,3 +468,28 @@ test('a relative root is resolved when the function is called', async () => {
     process.chdir(saved);
   }
 });
+
+test('convertedLineEnds takes any number of paths: 40,000 long ones give the same result as the real ones alone', async () => {
+  const dir = repo();
+  put(dir, 'crlf.txt', 'a\nb\n');
+  put(dir, 'lf.txt', 'a\nb\n');
+  put(dir, 'sub/mixed.txt', 'a\nb\n');
+  commit(dir, 'one');
+  put(dir, 'crlf.txt', 'a\r\nb\r\n');
+  put(dir, 'sub/mixed.txt', 'a\r\nb\n');
+  const filler = Array.from({ length: 40_000 }, (_, i) => `missing/${'x'.repeat(60)}-${i}.txt`);
+  const paths = [...filler.slice(0, 20_000), 'crlf.txt', 'lf.txt', ...filler.slice(20_000), ':(literal)sub/mixed.txt'];
+  assert.ok(paths.join(' ').length > 2 * 1024 * 1024, 'more than one argument list can hold');
+  assert.deepEqual(await convertedLineEnds(dir, paths), await convertedLineEnds(dir, ['crlf.txt', 'lf.txt', ':(literal)sub/mixed.txt']));
+  assert.deepEqual(await convertedLineEnds(dir, paths), ['crlf.txt', 'sub/mixed.txt']);
+});
+
+test('convertedLineEnds reads the line-end fields only, never the path', async () => {
+  const dir = repo();
+  put(dir, 'i/lf/w/crlf/a.txt', 'a\nb\n');
+  put(dir, 'w/mixed/b.txt', 'a\nb\n');
+  put(dir, 'w/crlf/c.txt', 'a\nb\n');
+  commit(dir, 'one');
+  put(dir, 'w/crlf/c.txt', 'a\r\nb\r\n');
+  assert.deepEqual(await convertedLineEnds(dir, ['i/lf/w/crlf/a.txt', 'w/mixed/b.txt', 'w/crlf/c.txt']), ['w/crlf/c.txt']);
+});

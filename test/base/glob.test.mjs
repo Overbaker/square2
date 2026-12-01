@@ -311,3 +311,102 @@ test('globHasLiteral: a literal other than / and . in every alternative', () => 
 test('globHasLiteral refuses a malformed glob as the other functions do', () => {
   for (const glob of ['src/[z-a].ts', '', '/abs/**', '../x', 'a\\b']) assert.throws(() => globHasLiteral(glob), GlobError, glob);
 });
+
+test('globExamples: texts that the glob matches, each checked with the matcher', async () => {
+  const { globExamples } = await import('../../src/base/glob.mjs');
+  /** @type {[string, string[]][]} */
+  const cases = [
+    ['apps/web', ['apps/web']],
+    ['app/[[]id[]]', ['app/[id]']],
+    ['apps/[A-Z]', ['apps/A']],
+    ['apps/[!]a]', ['apps/b', 'apps/0', 'apps/!']],
+    ['apps/[]x]', ['apps/x', 'apps/]']],
+    ['[!a-zA-Z0-9]', ['!']],
+    ['x[0-9]+', ['x0']],
+    ['a?', ['aa', 'a0', 'a!']],
+    ['a/*.ts', ['a/a.ts', 'a/0.ts', 'a/!.ts']],
+    ['{apps/web,packages/api}', ['apps/web', 'packages/api']],
+    ['{a,{b,c}}/x{1,2}', ['a/x1', 'a/x2', 'b/x1', 'b/x2', 'c/x1', 'c/x2']],
+    ['src/**/x.ts', ['src/x.ts']],
+    ['./apps', ['apps']],
+    ['a[', ['a[']],
+  ];
+  for (const [glob, expected] of cases) {
+    const got = globExamples(glob);
+    assert.deepEqual(got, expected, glob);
+    for (const text of got) assert.equal(matchGlob(text, glob), true, `${glob} ${text}`);
+  }
+  assert.deepEqual(globExamples('{a,b,c,d}', 2), ['a', 'b']);
+  for (const bad of ['', '../x', '/abs', 'a\\b']) assert.throws(() => globExamples(bad), GlobError, bad);
+});
+
+test('globExamples: only repository paths, up to three characters for each wildcard, bounded work', async () => {
+  const { globExamples } = await import('../../src/base/glob.mjs');
+  /** @type {[string, string][]} the first example of each glob of the test above */
+  const firsts = [['apps/web', 'apps/web'], ['app/[[]id[]]', 'app/[id]'], ['apps/[A-Z]', 'apps/A'], ['apps/[!]a]', 'apps/b'], ['apps/[]x]', 'apps/x'], ['[!a-zA-Z0-9]', '!'], ['x[0-9]+', 'x0'], ['a?', 'aa'], ['a/*.ts', 'a/a.ts'], ['{apps/web,packages/api}', 'apps/web'], ['{a,{b,c}}/x{1,2}', 'a/x1'], ['src/**/x.ts', 'src/x.ts'], ['./apps', 'apps'], ['a[', 'a[']];
+  for (const [glob, first] of firsts) assert.equal(globExamples(glob)[0], first, glob);
+  assert.deepEqual(globExamples('[.][.]/**'), []);
+  assert.deepEqual(globExamples('apps/[.][.]/[.][.]/**'), []);
+  assert.deepEqual(globExamples('[.]'), []);
+  assert.deepEqual(globExamples('apps/**'), ['apps/a', 'apps/0', 'apps/!']);
+  assert.deepEqual(globExamples('**'), ['a', '0', '!']);
+  for (const glob of ['[.][.]/**', '**', 'apps/**', '{.,..}/x', '*/**/*', '{a,.}/{b,..}/**', 'x/[.]*/y']) {
+    for (const text of globExamples(glob)) {
+      assert.ok(!text.startsWith('/') && text.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..'), `${glob} ${text}`);
+      assert.equal(matchGlob(text, glob), true, `${glob} ${text}`);
+    }
+  }
+  const several = globExamples('apps/*/src/**/*.ts');
+  assert.deepEqual(several.slice(0, 4), ['apps/a/src/a.ts', 'apps/a/src/0.ts', 'apps/a/src/!.ts', 'apps/0/src/a.ts']);
+  assert.ok(several.some((text) => !matchGlob(text, 'apps/a/**')), 'another choice than the excluded one');
+  assert.deepEqual(globExamples('apps/*/src/**/*.ts'), several, 'a stable order');
+  assert.ok(globExamples('{a,b}'.repeat(15)).length === 16);
+  assert.ok(globExamples('*/*/*', 5).length === 5);
+  assert.deepEqual(globExamples('a', 0), []);
+  for (const hostile of ['{a,'.repeat(500) + 'b' + '}'.repeat(500), '{'.repeat(500) + 'a' + ',b}'.repeat(500), '{a,b}'.repeat(30) + '[.][.]/[.]']) {
+    assert.equal(globProblem(hostile), null);
+    const examples = globExamples(hostile);
+    let best = Infinity;
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      globExamples(hostile);
+      best = Math.min(best, performance.now() - t0);
+    }
+    assert.ok(best < 250, `${hostile.slice(0, 20)}… took ${best} ms at best`);
+    for (const text of examples) assert.equal(matchGlob(text, hostile), true);
+  }
+});
+
+test('globCanMatchBelow: whether a path below a directory can match a glob', async () => {
+  const { globCanMatchBelow } = await import('../../src/base/glob.mjs');
+  /** @type {[string, string, boolean][]} */
+  const cases = [
+    ['out', 'out/*.txt', true],
+    ['out', 'out', false],
+    ['out', 'out/', false],
+    ['a', 'a/{,}', false],
+    ['out', 'other/*.txt', false],
+    ['out/sub', 'out/*.txt', false],
+    ['gen', 'gen/new/*.json', true],
+    ['gen/new', 'gen/new/*.json', true],
+    ['gen/old', 'gen/new/*.json', false],
+    ['deep', 'deep/**/*.txt', true],
+    ['deep/sub', 'deep/**/*.txt', true],
+    ['deep/a/b/c', 'deep/**/*.txt', true],
+    ['flat', 'deep/**/*.txt', false],
+    ['any/where', '**/*.txt', true],
+    ['x', '**', true],
+    ['dir/a', 'dir/{a,b}/*.txt', true],
+    ['dir/b', 'dir/{a,b}/*.txt', true],
+    ['dir/c', 'dir/{a,b}/*.txt', false],
+    ['dir', 'dir/{a,b}/*.txt', true],
+    ['v1', 'v[0-9]/*.json', true],
+    ['vx', 'v[0-9]/*.json', false],
+    ['v12', 'v[0-9]+/*.json', true],
+    ['abc', 'a?c/x', true],
+    ['abc', 'a*/x', true],
+    ['a', './a/x', true],
+  ];
+  for (const [dir, glob, expected] of cases) assert.equal(globCanMatchBelow(dir, glob), expected, `${dir}/ below ${glob}`);
+  assert.throws(() => globCanMatchBelow('a', '/abs/*'), GlobError);
+});
