@@ -1,0 +1,3 @@
+# Guard the square² model, approvals, and CI workflows
+/.square2/ @Overbaker
+/.github/workflows/ @Overbaker
