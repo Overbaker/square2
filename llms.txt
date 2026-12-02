@@ -1,41 +1,61 @@
 # square² (方方)
 
-> A tool that keeps the architecture rules of a repository true. Node.js 22 or later, no runtime
-> dependency, MIT. The rules are a JSON model in `.square2/`; `check` tests the work tree against
-> them; `judge` compares the model of a base with the result of merging a change and asks for an
-> approval at the base when a rule gets weaker; an advisory review by another model family turns
-> findings into issues.
+> Repository laws that coding agents and pull requests cannot weaken (https://github.com/Overbaker/square2).
+> Node.js 22+, git 2.40+ for `judge`, zero runtime dependencies, vendored and hash-locked into the target repository, Linux and macOS, MIT license.
+> Architecture guardrails live as canonical JSON in `.square2/`; `check` tests the work tree deterministically without writing to it; `judge` runs the base commit's vendored copy on git objects only and blocks any weaker rule without an approval already landed on the integration branch; an advisory daily review from a different model family audits new commits in a read-only copy with no GitHub token.
 
-## Documents
+## When to use square²
 
-- [README](README.md): what the tool is, in one page.
-- [Guide](docs/guide.md): adopt, add a guardrail, accept a finding, approve a weaker model,
-  upgrade, go back, run the review.
-- [Reference](docs/reference.md): the model files and keys, guardrail kinds and states, engines,
-  built-in checks, commands, exit codes, output streams, diagnostic codes, the report.
-- [Trust model](docs/trust-model.md): the nine trust rules, the judge, the limits.
-- [Decisions](docs/decisions.md): the decisions behind the tool, each with an anchor.
-- [Auth](docs/auth.md): the model access of the review.
-- [Contributing](CONTRIBUTING.md): layers, tests, the public repository rule.
-- [Starter model and its guide](templates/consumer/.square2/README.md)
+- Make `AGENTS.md` architecture rules enforceable in CI (`square2 generate` + `ARCH-SYNC`).
+- Stop coding agents or pull requests from silencing linters (`eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `noqa`, `type: ignore`), weakening rule configs, widening exceptions, or editing CI gates.
+- Ratchet legacy lint and architecture debt downward (`.square2/baseline.json` only shrinks without an explicit base approval).
+- Keep monorepo workspace declarations, package `exports`, TypeScript project references, generated files, and append-only directories (such as migrations) aligned with `.square2/architecture.json`.
+- Run cross-family AI commit review on the integration branch without giving the model a GitHub token or merge-blocking authority.
+
+## Core design
+
+- **Model as canonical JSON**: fixed filenames under `.square2/` (`policy.json`, `guardrails.json`, `guardrails.generated.json`, `architecture.json`, `review.json`) plus evidence (`baseline.json`, `exceptions.json`, `approvals.json`, `lock.json`). Sorted, two-space indented, no YAML, no comments.
+- **Proof and self-test mandatory**: every guardrail in `observe` or `enforce` needs a `failure` proof (`square2 replay` on the introducing commit and its parent) or a `decision` proof (tracked anchor line). Every engine guardrail self-tests against `.square2/fixtures/<id>/bad/` and `good/` before `check` scans the tree.
+- **Deterministic, read-only `check`**: snapshots the work tree before and after checks run; any modified tracked or unignored path fails with `[S2-WROTE]` (exit `2`). Exit `0` pass, `1` new finding or stale baseline (`[S2-BASELINE-STALE]`), `2` no verdict.
+- **Base-copy object-only `judge`**: compares the base commit with the merge result using git objects only (no checkout or execution of PR code). In CI, `square2-judge.yml` extracts the vendored copy from the base commit via `git archive` and checks its hash against the base's `lock.json` (`[S2-VENDOR]` on tampering). Any weakening prints `[S2-POLICY]` lines and one `policy_digest` requiring a matching entry in `.square2/approvals.json` on the integration branch.
+- **Advisory cross-family `review`**: 3 jobs (`prepare` → `analyze` → `publish`). `analyze` checks `square2 review guard-env` (refuses `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_RUNTIME_TOKEN`) and runs `square2 review run` in a read-only tree without `.git`. Output is validated against `schemas/review.v1.json`, checked for secret leaks, and escaped to plain Markdown before opening GitHub issues.
+
+## Engines and built-in checks
+
+- **Engines**: `pattern` (built-in regex, 2s per-file timeout), `suppressions` (JS/TS via repository `typescript` package, Python built-in), `eslint`, `depcruise` (dependency-cruiser), `ruff`, `command` (any executable emitting JSON lines `{"path", "line", "subject"}`).
+- **Built-in checks**: `ARCH-UNIT`, `ARCH-EXPORTS`, `ARCH-TSCONFIG`, `ARCH-GENERATED`, `ARCH-REGISTRY`, `ARCH-RESERVED`, `ARCH-SYNC`, `ARCH-LEDGER`, `ARCH-POLICY`.
+
+## Non-goals and limits
+
+- Not a hosted service, SaaS dashboard, linter, or build system.
+- Zero runtime dependencies (`node:` built-ins only); runs before any install step.
+- Advisory review never fails CI or blocks merges.
+- Linux and macOS only; Windows is untested.
+- `judge` requires git 2.40 or later.
+- Protect `.square2/` with host review rules (e.g., `CODEOWNERS`): adding an entry to `approvals.json` is free for the judge, so repository review rules govern who can land approvals.
+- Make both the judge job and `check` required status checks.
 
 ## Commands
 
-Run as `node <vendored_path>/bin/square2.mjs <command>`; `--help` prints the usage text.
+Run as `node <vendored_path>/bin/square2.mjs <command>`; `--help` prints usage text.
 
-- `square2 check`: the self-test, then every guardrail in `observe` and `enforce`; exit 0 pass,
-  1 a new finding or a stale baseline entry, 2 no verdict.
-- `square2 judge --base <rev>`: compare the model of the base with the merge of the head; exit 1 a
-  change without an approval at the base.
-- `square2 selftest`, `square2 generate`, `square2 explain <path>`,
-  `square2 explain --guardrail <id>`.
-- `square2 baseline show`, `square2 baseline shrink`, `square2 baseline grow --approval <id>`,
-  `square2 exceptions lint`.
-- `square2 replay --guardrail <id> --commit <sha>`, `square2 ledger --check`,
-  `square2 impact --base <rev>`, `square2 journeys --out <dir>`.
-- `square2 get <key>`, `square2 vendor --from <path|git-url> --ref <rev>`,
-  `square2 archive --sha <sha> --to <dir> <report>...`.
-- `square2 review prepare`, `square2 review run`, `square2 review validate`,
-  `square2 review publish`, `square2 review guard-env`, `square2 budget`, `square2 publish-gate`.
+- `square2 check`: self-test, then every guardrail in `observe` and `enforce`; exit `0` pass, `1` new finding or stale baseline entry, `2` no verdict.
+- `square2 judge --base <rev>`: compare base model, evidence, and protected files with merge result of head; exit `1` unapproved weakening.
+- `square2 selftest`, `square2 generate`, `square2 explain <path>`, `square2 explain --guardrail <id>`.
+- `square2 baseline show`, `square2 baseline shrink`, `square2 baseline grow --approval <id>`, `square2 exceptions lint`.
+- `square2 replay --guardrail <id> --commit <sha>`, `square2 ledger --check`, `square2 impact --base <rev>`, `square2 journeys --out <dir>`.
+- `square2 get <key>`, `square2 vendor --from <path|git-url> --ref <rev>`, `square2 archive --sha <sha> --to <dir> <report>...`.
+- `square2 review prepare`, `square2 review run`, `square2 review validate`, `square2 review publish`, `square2 review guard-env`, `square2 budget`, `square2 publish-gate`.
 
-A finding is one line: `[ID] path[:line] message — Instead: fix`.
+Finding format: `[ID] path[:line] message — Instead: fix`.
+
+## Documents
+
+- [README](README.md): problem, design, quick start, and limits on one page.
+- [Guide](docs/guide.md): adopt, add a guardrail, replay defects, accept findings, approve a weaker model, upgrade, go back, run the review.
+- [Reference](docs/reference.md): all model files and keys, guardrail kinds and states, engines, built-in checks, commands, exit codes, output streams, diagnostic codes, environment allow-list, report schema.
+- [Trust model](docs/trust-model.md): the nine trust rules, the judge, workflow threat boundaries, and limits.
+- [Decisions](docs/decisions.md): architectural decisions with anchors, rationale, and rejected alternatives.
+- [Auth](docs/auth.md): Azure OpenAI and OpenAI-compatible gateway configuration for the advisory review.
+- [Contributing](CONTRIBUTING.md): layer rules, tests, and the public repository rule.
+- [Starter model and its guide](templates/consumer/.square2/README.md)

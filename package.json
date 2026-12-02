@@ -1,7 +1,31 @@
 {
   "name": "square2",
   "version": "0.2.1",
-  "description": "square² (方方): deterministic repo gates and advisory cross-family review",
+  "description": "square² (方方): enforceable repository laws that coding agents and PRs cannot weaken — deterministic CI gates, base-copy policy judge, advisory cross-family review",
+  "homepage": "https://github.com/Overbaker/square2#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Overbaker/square2.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Overbaker/square2/issues"
+  },
+  "keywords": [
+    "agents-md",
+    "ai-coding",
+    "coding-agents",
+    "guardrails",
+    "architecture",
+    "policy-ratchet",
+    "quality-gates",
+    "static-analysis",
+    "monorepo",
+    "ai-code-review",
+    "cross-family-review",
+    "github-actions",
+    "zero-dependencies",
+    "nodejs"
+  ],
   "license": "MIT",
   "private": true,
   "type": "module",
