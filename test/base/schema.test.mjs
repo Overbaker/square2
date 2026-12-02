@@ -102,3 +102,12 @@ test('minLength and the pattern bound count code points around their bounds', ()
   assert.deepEqual(validate(`${emoji.repeat(1_048_575)}aa`, pattern), tooLong);
   assert.deepEqual(validate(`a${emoji.repeat(1_048_576)}`, pattern), tooLong, 'more than twice the bound in code units');
 });
+
+test('maxItems: at the limit valid, over it an error; also a limit of 0', () => {
+  const three = { type: 'array', maxItems: 3 };
+  assert.deepEqual(validate([1, 2, 3], three), []);
+  assert.deepEqual(validate([1, 2, 3, 4], three), [{ pointer: '', message: 'must have at most 3 item(s)' }]);
+  const none = { type: 'array', maxItems: 0 };
+  assert.deepEqual(validate([], none), []);
+  assert.deepEqual(validate([1], none), [{ pointer: '', message: 'must have at most 0 item(s)' }]);
+});

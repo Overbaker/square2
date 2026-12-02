@@ -6,7 +6,7 @@ import { ToolError, escapeLine, formatDiagnostic } from '../base/diagnostics.mjs
 import { looksSecret } from '../base/secrets.mjs';
 import { GitError, isShallow, listFiles, resolveBase, runGit } from '../base/git.mjs';
 import { matchAny, matchGlob } from '../base/glob.mjs';
-import { isOsError, run as processRun } from '../base/process.mjs';
+import { isOsError, run as processRun, withEnv } from '../base/process.mjs';
 import { discoverJourneys } from '../checks/builtin/journeys.mjs';
 import { MAX_OUTPUT, PNPM_ENV, PNPM_OPTIONS, TOOL_TIMEOUT_MS, discoverMembers, shown, toolCandidates } from '../checks/builtin/units.mjs';
 import { realRoot } from '../checks/engine-util.mjs';
@@ -62,6 +62,7 @@ import { boundedRun } from './run.mjs';
  * @property {string[]} paths the changed paths, sorted
  * @property {SelectedJourney[]} journeys sorted by id
  * @property {Command[]} commands sorted by command
+ * @property {string[]} env the names of `policy.env` of the model of the work tree, which its commands receive
  */
 
 /**
@@ -243,7 +244,7 @@ function entryKind(abs) {
  * @param {string} root
  * @param {string | undefined} today
  * @param {ReadonlySet<string> | null} listed
- * @returns {{ architecture: Architecture | null, diagnostics: string[] }}
+ * @returns {{ architecture: Architecture | null, policy: Record<string, any>, diagnostics: string[] }}
  */
 function readTreeModel(root, today, listed) {
   /** @type {Partial<Record<keyof typeof MODEL_FILES, string>>} */
@@ -280,7 +281,7 @@ function readTreeModel(root, today, listed) {
     }
   }
   const parsed = readModelTexts(texts, { today, unusable });
-  return { architecture: parsed.architecture, diagnostics: [...extra, ...parsed.diagnostics] };
+  return { architecture: parsed.architecture, policy: parsed.policy, diagnostics: [...extra, ...parsed.diagnostics] };
 }
 
 /**
@@ -820,11 +821,22 @@ export async function selectJourneys(options) {
   let arch;
   /** @type {Architecture | null} */
   let baseArch = null;
+  /** @type {string[]} */
+  let env = [];
+  /**
+   * @param {{ architecture: Architecture | null, policy?: Record<string, any>, diagnostics: string[] }} model
+   * @returns {Architecture | null} the architecture of the work tree; `env` takes its declared names
+   */
+  const ofTree = (model) => {
+    const a = candidateArchitecture(root, model);
+    env = Array.isArray(model.policy?.env) ? model.policy.env.filter((n) => typeof n === 'string') : [];
+    return a;
+  };
   if (base === null || base === undefined) {
     const workTree = isWorkTree(root);
     treeFiles = workTree ? await gitFiles(root) : walkFiles(root);
     refuseDirectories(root, paths, workTree ? [...treeFiles, ...await trackedFiles(root, paths)] : treeFiles);
-    arch = candidateArchitecture(root, readTreeModel(root, today, workTree ? new Set(treeFiles) : null));
+    arch = ofTree(readTreeModel(root, today, workTree ? new Set(treeFiles) : null));
   } else {
     const named = base;
     let history = true;
@@ -842,9 +854,9 @@ export async function selectJourneys(options) {
       if (!isWorkTree(root)) throw new ToolError('S2-MODEL', '. is not inside a git work tree', 'run it at the top level of a git work tree');
       treeFiles = await gitFiles(root);
       refuseDirectories(root, paths, [...treeFiles, ...await trackedFiles(root, paths)]);
-      arch = candidateArchitecture(root, readTreeModel(root, today, new Set(treeFiles)));
+      arch = ofTree(readTreeModel(root, today, new Set(treeFiles)));
     } else {
-      arch = candidateArchitecture(root, await loadModel(root, { today, notice: (line) => notice(outLine(line, root)) }));
+      arch = ofTree(await loadModel(root, { today, notice: (line) => notice(outLine(line, root)) }));
       treeFiles = await gitFiles(root);
       refuseDirectories(root, paths, [...treeFiles, ...await trackedFiles(root, paths)]);
       /** @type {string | null} */
@@ -910,7 +922,7 @@ export async function selectJourneys(options) {
   const selected = all
     ? journeys.map((j) => ({ id: j.id, file: j.file, status: j.status, hermetic: j.hermetic, reasons: reasons.map((r) => `every journey: ${r}`) }))
     : chosen.journeys;
-  return { root, all, reasons, paths, journeys: selected, commands: commandsOf(root, selected, notice) };
+  return { root, all, reasons, paths, journeys: selected, commands: commandsOf(root, selected, notice), env };
 }
 
 /**
@@ -986,7 +998,8 @@ export function resultLine(r) {
 
 /**
  * Run each distinct command of the selected active journeys once, at most `concurrency` at a time,
- * without a shell and with the allow-listed environment. Each result line goes to `notice` when
+ * without a shell and with the allow-listed environment and the variables that `env` of the
+ * selection names. Each result line goes to `notice` when
  * its command ends, after the last lines of the standard output and the standard error of a failed
  * command. The seconds are the run time of the program, without the wait for a free place. A
  * command that prints more than the output limit fails. A command whose program cannot be started
@@ -1001,10 +1014,11 @@ export async function runSelected(result, opts = {}) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new ToolError('S2-USAGE', `the concurrency ${String(concurrency)} is no whole number of 1 or more`, 'give a whole number of 1 or more');
   /** @type {Map<string[], number>} */
   const starts = new Map();
+  const declared = withEnv(run, result.env);
   /** @type {Run} */
   const timed = (argv, o) => {
     starts.set(argv, performance.now());
-    return run(argv, o);
+    return declared(argv, o);
   };
   const bounded = boundedRun(timed, concurrency);
   /** @type {string[]} */

@@ -7,6 +7,7 @@ import { sha256Hex } from '../base/fingerprint.mjs';
 import { GitError, convertedLineEnds, listFiles, listIndex, quotedPathspec, runGit, topLevel } from '../base/git.mjs';
 import { gitEnding, noticeGit } from '../base/notices.mjs';
 import { globProblem } from '../base/glob.mjs';
+import { declaredEnvProblem } from '../base/process.mjs';
 import { validate } from '../base/schema.mjs';
 import { globProblems, provenanceEntries, structureProblems } from './architecture.mjs';
 import {
@@ -62,6 +63,8 @@ const INSTEAD = Object.freeze({
   exceptions: 'give every exception id, guardrail (in enforce), a narrow scope, reason, owner, adr and created_at/expires_at within max_exception_ttl_days',
   architecture: 'fix the architecture entry or the entry it names',
   glob: 'fix the glob or path, or remove it',
+  env: 'remove the name from env: a variable that the denied pattern matches (a token, a key, a GitHub or Actions variable, NODE_OPTIONS) never reaches a started program; pass such a value to the program another way',
+  envUndeclarable: 'remove the name from env: a variable that changes how a program loads code, which shell runs its scripts, which certificates it trusts or which credentials it uses (LD_*, DYLD_*, GIT_*, PNPM_CONFIG_*, NPM_CONFIG_*, YARN_*, NODE_PATH, the options of Java, Perl and Ruby, NODE_EXTRA_CA_CERTS, SSH_AUTH_SOCK, NETRC, KUBECONFIG, or the word API_KEY, ACCESS_KEY, PRIVATE, AUTH, COOKIE or BEARER) is no setting of a test run; set it in the command itself if a program needs it',
   fixtures: 'add the fixture trees .square2/fixtures/<id>/bad (the check must fire) and .square2/fixtures/<id>/good (it must not)',
   proof: 'give the guardrail a decision proof (<file>#<id> with a line <a id="<id>"></a> in a tracked file of policy.anchors) or a failure proof (a commit of the history of HEAD and a tracked replay report)',
   provenance: 'anchor the decision with an <a id> line in a tracked file of policy.anchors, or name an ancestor of HEAD',
@@ -294,6 +297,10 @@ export function readModelTexts(texts, opts = {}) {
   if (policyOk) {
     for (const field of ['protected', 'anchors', 'generated']) {
       if (!compiles(MODEL_FILES.policy, field, policy[field])) globsOk = false;
+    }
+    for (const name of Array.isArray(policy.env) ? policy.env : []) {
+      const problem = declaredEnvProblem(String(name));
+      if (problem) fail(MODEL_FILES.policy, `env names ${name}, ${problem.why}`, problem.denied ? INSTEAD.env : INSTEAD.envUndeclarable);
     }
   }
 

@@ -27,6 +27,7 @@ export function fullModel() {
     max_exception_ttl_days: 90,
     generated: ['out/**'],
     engines: { eslint: { config: 'eslint.config.mjs', command: ['node', 'node_modules/eslint/bin/eslint.js'] } },
+    env: ['VITEST_MAX_WORKERS'],
     vendored_path: null,
     anchors: [ANCHORS],
     commands: { check: 'square2 check', generate: 'square2 generate' },

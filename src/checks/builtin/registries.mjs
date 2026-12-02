@@ -5,7 +5,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { formatFinding, ToolError } from '../../base/diagnostics.mjs';
 import { convertedLineEnds, executable, GitError, isRegularFile, listIndex, quotedPathspec, shortStatus } from '../../base/git.mjs';
 import { globCanMatchBelow, globExamples, matchAny } from '../../base/glob.mjs';
-import { onInterrupt } from '../../base/process.mjs';
+import { onInterrupt, withEnv } from '../../base/process.mjs';
 import { generationOrder } from '../../model/architecture.mjs';
 import { trackedProblem } from '../../model/proof.mjs';
 import { NOTICE_WIDTH, PRINTED_NOTHING, gitFailure, noticeGroup, noticeLines } from '../engine-util.mjs';
@@ -173,11 +173,13 @@ async function runRegistry(run, r, root, out, prepared) {
  * `after`, then the id), each in the checkout with `{root}` set to the root (the model refuses
  * `{out}` in a prepare command). One expanded command runs once. The phase ends at the first
  * command that fails or is stopped by its time limit: no later command starts. A model without
- * registries or with a cycle runs nothing: the check of the registries reports the cycle.
+ * registries or with a cycle runs nothing: the check of the registries reports the cycle. Every
+ * prepare command gets the variables that `policy.env` of the model names (the runner is wrapped here).
  * @param {{ root: string, model: Model, run: Run }} opts
  * @returns {Promise<Prepared>}
  */
-export async function prepareRegistries({ root, model, run }) {
+export async function prepareRegistries({ root, model, run: given }) {
+  const run = withEnv(given, model.policy.env);
   const registries = model.architecture?.registries ?? [];
   if (registries.length === 0) return { stopped: null };
   root = resolve(root);
@@ -921,13 +923,16 @@ function namesGitDirectory(glob) {
 /**
  * Run every registry in the checkout (`{out}` is the tree root), in dependency order, one after
  * the other, and stop at the first failure. Nothing runs while a symbolic link sits where a
- * generator could write through it, or while an output glob points into .git.
+ * generator could write through it, or while an output glob points into .git. Every prepare command
+ * and generator gets the variables that `policy.env` of the model names (the runner is wrapped
+ * here, so a caller passes the plain one).
  * @param {{ root: string, model: Model, run: Run, notice: (line: string) => void }} args `notice` gets raw
  * text (a line of a generator's standard error as it is); the place that prints it makes it one printable line
  * @returns {Promise<{ problems: string[], status: string[] }>} problem lines, and the short git
  * status of the paths the outputs match
  */
-export async function generateRegistries({ root, model, run, notice }) {
+export async function generateRegistries({ root, model, run: given, notice }) {
+  const run = withEnv(given, model.policy.env);
   const registries = model.architecture?.registries ?? [];
   if (registries.length === 0) return { problems: [], status: [] };
   root = resolve(root);

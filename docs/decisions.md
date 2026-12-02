@@ -253,6 +253,37 @@ need and no more.
 
 **Rejected.** A deny list alone: a new secret name would pass.
 
+<a id="declared-environment"></a>
+## The model names the variables that the repository's programs need
+
+**Decided.** `policy.env` lists exact names of environment variables that the programs which run
+the code of the repository (engines, the units check with pnpm, uv and tsc, prepare and generator
+commands, journey commands of `impact --run`) receive besides the allow-list. A name that the
+denied pattern matches is `[S2-MODEL]`, and the denied pattern is applied last, so such a variable
+never reaches a program whatever the model says. A fixed list of names known to carry or point to
+credentials, or to change how the tools load code, trust certificates or read their configuration
+(`LD_*`, `DYLD_*`, `GIT_*`, the settings of package managers `PNPM_CONFIG_*`, `NPM_CONFIG_*`,
+`YARN_*` and `COREPACK_*`, `OPENSSL_*`, the loaders and options of shells, Python, Node, Java, Perl
+and Ruby, the certificate files of Node, OpenSSL, requests and curl, `PREFIX`, `DESTDIR`, credential
+pointers such as `NETRC`, `KUBECONFIG` and `MYSQL_PWD`, and the words `API_KEY`, `ACCESS_KEY`,
+`PRIVATE`, `AUTH`, `COOKIE`, `BEARER`) is `[S2-MODEL]` as well, as a declared name only: the run-time
+rules stay as they are. The list is not complete and cannot be; the gate is the approval at the
+base, and an approver treats every declared name as visible to the checked code. Adding a name needs an approval; removing one does not.
+
+**Why.** A test runner needs settings of its CI, such as its worker count; a runner that dropped
+them started one worker per processor and failed. The repository knows which names its programs
+read, so the model names them, in the place the judge guards. Exact names keep the list reviewable:
+a prefix or a pattern would admit names that nobody read. A denied name can never pass because the
+checked code is untrusted: a token must not reach it even through a reviewed model. The names that
+load code or pick credentials are refused for the same reason: the values come from the caller's
+environment (a CI job, or a person who runs an unmerged branch), so one approved line would hand
+the checked code a credential or change what runs; a setting of pnpm, for example, can set
+`NODE_OPTIONS` for every script, the one variable that the denied pattern keeps from every program.
+A fixed list only catches the names someone thought of, so it backs the approval and does not
+replace it.
+
+**Rejected.** Passing the whole environment, as the old tool did; prefixes and patterns.
+
 <a id="check-never-writes"></a>
 ## Check never writes
 

@@ -1,7 +1,7 @@
 /**
  * A JSON Schema (2020-12) subset validator. Supported keywords: type, enum, const, pattern,
  * minLength, minimum, maximum, required, properties, additionalProperties, propertyNames, items,
- * minItems, uniqueItems, $ref (local `#/$defs/…`), $defs, allOf, anyOf, oneOf, not.
+ * minItems, maxItems, uniqueItems, $ref (local `#/$defs/…`), $defs, allOf, anyOf, oneOf, not.
  * Annotations ($schema, $id, $comment, title, description, default, examples and x-policy) are ignored by validation.
  * A schema using any other keyword is rejected, so no keyword is silently skipped.
  */
@@ -12,7 +12,7 @@
 const ANNOTATIONS = new Set(['$schema', '$id', '$comment', 'title', 'description', 'default', 'examples', 'x-policy']);
 const KEYWORDS = new Set([
   'type', 'enum', 'const', 'pattern', 'minLength', 'minimum', 'maximum', 'required', 'properties',
-  'additionalProperties', 'propertyNames', 'items', 'minItems', 'uniqueItems', '$ref', '$defs',
+  'additionalProperties', 'propertyNames', 'items', 'minItems', 'maxItems', 'uniqueItems', '$ref', '$defs',
   'allOf', 'anyOf', 'oneOf', 'not',
 ]);
 
@@ -127,6 +127,7 @@ function check(value, schema, root, pointer, errors) {
   if (t === 'array') {
     const items = /** @type {unknown[]} */ (value);
     if (typeof schema.minItems === 'number' && items.length < schema.minItems) errors.push({ pointer, message: `must have at least ${schema.minItems} item(s)` });
+    if (typeof schema.maxItems === 'number' && items.length > schema.maxItems) errors.push({ pointer, message: `must have at most ${schema.maxItems} item(s)` });
     if (schema.uniqueItems === true) {
       items.forEach((item, i) => {
         if (items.slice(0, i).some((prev) => deepEqual(prev, item))) errors.push({ pointer: `${pointer}/${i}`, message: 'duplicates an earlier item' });

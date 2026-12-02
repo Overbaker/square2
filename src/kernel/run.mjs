@@ -5,7 +5,7 @@ import { ClockError, isIsoDate, today as clockToday } from '../base/clock.mjs';
 import { ToolError, escapeLine, formatDiagnostic } from '../base/diagnostics.mjs';
 import { GitError, listFiles, resolveBase, runGit, snapshotDiff, statusSnapshot } from '../base/git.mjs';
 import { matchGlob } from '../base/glob.mjs';
-import { cancelledResult, mapConcurrent, onInterrupt, run as processRun } from '../base/process.mjs';
+import { cancelledResult, mapConcurrent, onInterrupt, run as processRun, withEnv } from '../base/process.mjs';
 import { VERSION } from '../base/version.mjs';
 import { excludesOf, fixtureFiles, gitFailure } from '../checks/engine-util.mjs';
 import { noticeSink, rootLabels, withoutPaths } from '../base/notices.mjs';
@@ -774,7 +774,7 @@ async function pipelineRun(options, command, guard) {
     return stop([err.line], { planned: plan.guardrails, base });
   }
 
-  const bounded = boundedRun(inner, concurrency);
+  const bounded = boundedRun(withEnv(inner, loaded.policy.env), concurrency);
   /** @type {Set<string>} */
   const starters = new Set();
   /** @type {Map<string, Run>} */

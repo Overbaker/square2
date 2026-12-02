@@ -190,6 +190,18 @@ The tool writes `baseline.json` and `lock.json` itself.
   `"depcruise": { "config": ".dependency-cruiser.cjs" }`, `"eslint": { "config": "eslint.config.mjs" }`
   and `"ruff": { "command": ["uvx", "ruff==<version>"] }`. A configuration that an engine finds by its
   default name is protected only when `protected` lists it.
+- `env`: optional, exact names of environment variables that the programs which run your code
+  (the engines, the units check with pnpm, uv and tsc, the prepare and generator commands of the
+  registries, the journey commands of `impact --run`) receive besides the built-in allow-list, for
+  example `["VITEST_MAX_WORKERS"]`. A token, a key or a GitHub variable is refused, and so is a
+  fixed list of names known to carry or point to credentials, or to change how the tools load
+  code, trust certificates or read their configuration (`LD_*`, `GIT_*`, `PNPM_CONFIG_*`,
+  `NPM_CONFIG_*`, `YARN_*`, `COREPACK_*`, `OPENSSL_*`, `NODE_PATH`, `JAVA_TOOL_OPTIONS`,
+  `SSL_CERT_FILE`, `NETRC`, `KUBECONFIG`, an `AUTH` word, ...; `docs/reference.md` of square² has
+  the whole list). The list is not complete and cannot be: the gate is the approval of a name added
+  here, and an approver treats every declared name as visible to the checked code, because its
+  value reaches every program that runs your code. It needs square² 0.2.1 at
+  the base: land the new copy first, then add `env`.
 - `commands`: optional, the texts that a diagnostic prints as the fix, `check` and `generate`
   (default `square2 check` and `square2 generate`), for example your package script.
 - `enforcement_file`: optional, a tracked file (for example `AGENTS.md`) whose enforcement block

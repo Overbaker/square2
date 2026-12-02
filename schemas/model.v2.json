@@ -102,6 +102,17 @@
             }
           }
         },
+        "env": {
+          "description": "Names of environment variables that the programs which run the code of the repository (engines, the units check with pnpm, uv and tsc, the prepare and generator commands of the registries, the journey commands of impact --run) receive from the caller's environment besides the built-in allow-list, such as a worker count of a test runner. Exact names only. Refused: a name that the denied pattern matches (tokens, keys, GitHub variables, NODE_OPTIONS), and a fixed list of names known to carry or point to credentials, or to change how the tools load code, trust certificates or read their configuration (LD_*, DYLD_*, GIT_*, PNPM_CONFIG_*, NPM_CONFIG_*, YARN_*, OPENSSL_*, COREPACK_*, loaders and options of shells, Python, Node, Java, Perl and Ruby, certificate files, PREFIX, DESTDIR, credential pointers such as NETRC, KUBECONFIG, MYSQL_PWD, and the words API_KEY, ACCESS_KEY, PRIVATE, AUTH, COOKIE, BEARER; docs/reference.md has the whole list). The list is not complete and cannot be: the gate is the approval at the base, and an approver treats every declared name as visible to the checked code.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "x-policy": "permissions"
+        },
         "vendored_path": {
           "description": "Where the tool is vendored, or null in the tool's own repository.",
           "anyOf": [

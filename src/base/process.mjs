@@ -11,26 +11,71 @@ export const ALLOWED_ENV_PREFIXES = Object.freeze(['UV_', 'RUFF_', 'PIPX_']);
 /** Names that never reach a started program, whatever admits them: tokens, keys, `ACTIONS_*`, `SQ2_*`, `NODE_OPTIONS`. */
 export const DENIED_ENV = /(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_API_KEY|_KEY$)|^(?:GITHUB_|GH_|ACTIONS_|SQ2_|NODE_OPTIONS$)/i;
 
+/**
+ * Names that a model may not declare in `policy.env`, although DENIED_ENV does not drop them at run
+ * time. It is a fixed list of names known to carry or point to credentials, or to change how the
+ * tools load code, trust certificates or read their configuration; it is not complete and cannot
+ * be: the gate is the approval at the base, and every declared name is visible to the checked code.
+ * Prefixes: `LD_`, `DYLD_`, `GIT_` (the tool sets some for git itself), `PNPM_CONFIG_`, `NPM_CONFIG_`
+ * and `YARN_` (through such a setting pnpm sets NODE_OPTIONS), `OPENSSL_`, `COREPACK_`. Names: the
+ * loaders and options of shells, Python, Node, Java, Perl and Ruby, `GCONV_PATH`, `PNPM_SCRIPT_SHELL`,
+ * `PREFIX`, `DESTDIR`, the certificate settings of Node, OpenSSL, requests and curl, and the
+ * credential pointers `SSH_AUTH_SOCK`, `NETRC`, `PGPASSFILE`, `KUBECONFIG`, `DOCKER_CONFIG`,
+ * `MYSQL_PWD`, `GOOGLE_GHA_CREDS_PATH`. Words, between underscores or at either end: `API_KEY`,
+ * `ACCESS_KEY`, `PRIVATE`, `AUTH`, `COOKIE`, `BEARER`. Compared without case. The allow-list of
+ * started programs (with `npm_config_cache`, `npm_config_store_dir` and `COREPACK_HOME`) does not
+ * use it.
+ */
+export const UNDECLARABLE_ENV = /^(?:LD_|DYLD_|GIT_|PNPM_CONFIG_|NPM_CONFIG_|YARN_|OPENSSL_|COREPACK_)|^(?:BASH_ENV|ENV|PYTHONSTARTUP|PYTHONINSPECT|PYTHONUSERBASE|PYTHONPLATLIBDIR|PYTHONBREAKPOINT|PYTHONWARNINGS|NODE_PATH|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|CLASSPATH|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|GCONV_PATH|PNPM_SCRIPT_SHELL|PREFIX|DESTDIR|NODE_TLS_REJECT_UNAUTHORIZED|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|SSL_CLIENT_CERT|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|SSH_AUTH_SOCK|NETRC|PGPASSFILE|KUBECONFIG|DOCKER_CONFIG|MYSQL_PWD|GOOGLE_GHA_CREDS_PATH)$|(?:^|_)(?:API_KEY|ACCESS_KEY|PRIVATE|AUTH|COOKIE|BEARER)(?:_|$)/i;
+
+/**
+ * @param {string} name a name of `policy.env`
+ * @returns {{ denied: boolean, why: string } | null} why the model may not declare it (`denied`:
+ * DENIED_ENV matches it, else UNDECLARABLE_ENV), or null
+ */
+export function declaredEnvProblem(name) {
+  if (DENIED_ENV.test(name)) return { denied: true, why: 'which the denied pattern of started programs matches, so it can never reach a program' };
+  if (UNDECLARABLE_ENV.test(name)) return { denied: false, why: 'which changes how a program loads code, what git does or which credentials it uses, so a model may not declare it' };
+  return null;
+}
+
 const ALLOWED = new Set(ALLOWED_ENV.map((k) => k.toUpperCase()));
 
 /**
- * Environment for a started program: an allowlist of the caller's variables
- * (exact names and prefixes, compared without case) plus `extra`; a name that
- * matches DENIED_ENV is dropped from both.
+ * Environment for a started program, the one place that computes it: an allowlist of the caller's
+ * variables (exact names and prefixes, compared without case), the names of `declared` (exact
+ * names, as `policy.env` of the model names them), plus `extra`; a name that matches DENIED_ENV is
+ * dropped from all of them, last.
  * @param {Record<string, string | undefined>} [env]
  * @param {Record<string, string | undefined>} [extra]
+ * @param {readonly string[]} [declared]
  * @returns {Record<string, string>}
  */
-export function childEnv(env = process.env, extra = {}) {
+export function childEnv(env = process.env, extra = {}, declared = []) {
+  const names = new Set(declared);
   /** @type {Record<string, string>} */
   const out = {};
   for (const [k, v] of Object.entries({ ...env, ...extra })) {
     if (v === undefined) continue;
     const upper = k.toUpperCase();
-    const allowed = ALLOWED.has(upper) || ALLOWED_ENV_PREFIXES.some((p) => upper.startsWith(p)) || Object.prototype.hasOwnProperty.call(extra, k);
+    const allowed = ALLOWED.has(upper) || ALLOWED_ENV_PREFIXES.some((p) => upper.startsWith(p)) || names.has(k) || Object.prototype.hasOwnProperty.call(extra, k);
     if (allowed && !DENIED_ENV.test(upper)) out[k] = v;
   }
   return out;
+}
+
+/**
+ * A runner that gives every program it starts the variables of `names` (the `env` of the policy)
+ * from the caller's environment, besides the allow-list: it adds them to the `passEnv` option of
+ * each call, once each (a name already there is not added again). Without names it is `run` itself.
+ * @param {Run} run
+ * @param {readonly string[] | undefined} names
+ * @returns {Run}
+ */
+export function withEnv(run, names) {
+  if (!names || names.length === 0) return run;
+  const declared = [...names];
+  return (argv, opts) => run(argv, { ...opts, passEnv: [...new Set([...(opts.passEnv ?? []), ...declared])] });
 }
 
 /**
@@ -46,10 +91,14 @@ export function isOsError(err) {
  *   timedOut: true when the time limit passed before the program ended; cancelled: true when no
  *   program was started because `cancelled` of the options held (then code and signal are null and
  *   both outputs empty)
- * @typedef {{ cwd: string, input?: string, timeoutMs?: number, extraEnv?: Record<string, string | undefined>, env?: Record<string, string>, maxBuffer?: number, cancelled?: () => boolean }} RunOptions
+ * @typedef {{ cwd: string, input?: string, timeoutMs?: number, extraEnv?: Record<string, string | undefined>, env?: Record<string, string>, maxBuffer?: number, cancelled?: () => boolean, passEnv?: readonly string[] }} RunOptions
  *   input: written to standard input, which is then closed; env: the whole environment of the program, used as given in place of the allow-listed one;
  *   cancelled: asked right before the program would start (by a bounded runner once it has a place):
  *   when it returns true, no program starts and the result says `cancelled: true`
+ *   passEnv: exact names of the caller's environment that the program receives besides the allow-list
+ *   (the `env` of the policy, added by `withEnv`); DENIED_ENV still drops a name; a call that gives
+ *   both `env` and a non-empty `passEnv` is a RangeError, because a whole environment holds no
+ *   declared names
  * @typedef {(argv: string[], opts: RunOptions) => Promise<RunResult>} Run
  */
 
@@ -87,6 +136,9 @@ export function run(argv, opts) {
     }
     if (cancelled) return Promise.resolve(cancelledResult());
   }
+  if (opts.env !== undefined && (opts.passEnv?.length ?? 0) > 0) {
+    return Promise.reject(new RangeError('a call that gives the whole environment (env) cannot also pass declared names (passEnv)'));
+  }
   const limit = opts.timeoutMs ?? 300_000;
   if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0 || limit > MAX_TIMEOUT_MS) {
     return Promise.reject(new RangeError(`timeoutMs must be a positive number of milliseconds up to ${MAX_TIMEOUT_MS}, not ${String(limit)}`));
@@ -107,7 +159,7 @@ export function run(argv, opts) {
     const child = execFile(
       argv[0],
       argv.slice(1),
-      { cwd: opts.cwd, env: opts.env !== undefined ? { ...opts.env } : childEnv(process.env, opts.extraEnv ?? {}), encoding: 'utf8', maxBuffer: opts.maxBuffer ?? 512 * 1024 * 1024, windowsHide: true, shell: false },
+      { cwd: opts.cwd, env: opts.env !== undefined ? { ...opts.env } : childEnv(process.env, opts.extraEnv ?? {}, opts.passEnv ?? []), encoding: 'utf8', maxBuffer: opts.maxBuffer ?? 512 * 1024 * 1024, windowsHide: true, shell: false },
       (err, stdout, stderr) => {
         clear();
         const e = /** @type {any} */ (err);

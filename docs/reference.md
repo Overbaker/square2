@@ -88,6 +88,7 @@ key that the schema always requires; a key that only some cases require says whi
 | `max_exception_ttl_days` | yes | maximum | the longest time an exception may live, in days |
 | `generated` | no | permissions | globs that no engine reads and that the review skips |
 | `engines` | no | by field | settings for each engine, keyed by the engine name (see the next table) |
+| `env` | no | permissions | exact names of environment variables (at most 32, each `^[A-Za-z_][A-Za-z0-9_]*$`) that the programs which run the code of the repository receive besides the allowed names below; a name that a "never passes" rule matches, or one of a fixed list of names known to carry credentials or to change how the tools load code, trust certificates or read their configuration (see the environment of started programs; the list is not complete, the approval at the base is the gate), is `[S2-MODEL]`; it needs 0.2.1 at the base; an added name needs an approval, a removed one none |
 | `vendored_path` | yes | (none) | the directory of the vendored copy, or `null` in a repository that holds the tool itself |
 | `anchors` | no | permissions | globs of the tracked files that a decision proof may point into |
 | `commands` | no | by field | the texts that a diagnostic prints as the fix (see below) |
@@ -953,7 +954,33 @@ output directory, and the command line always gives one.
 
 Every program that the tool starts gets only an allowed part of the environment, without a shell.
 Names are compared without case. A check may add its own variables, for example `SQUARE2_ROOT` for
-the program of a `command` guardrail.
+the program of a `command` guardrail. The programs that run the code of the repository (the engines
+and the built-in checks of `check`, `selftest` and `replay`, among them pnpm, uv and tsc of the
+units check, the prepare and generator commands of the registries in `check` and `generate`, and the
+journey commands of `impact --run`) also get the variables that `policy.env` names, by their exact
+names, when the caller's environment sets them; so do the candidate replays of `review publish`,
+which run `replay`. git, the judge, `vendor`, the model step of the review (`review run`), `budget`
+and `publish-gate` never do, and the "never passes" rules hold for every name. `policy.env` may also
+not name a fixed list of names known to carry or point to credentials, or to change how the tools
+load code, trust certificates or read their configuration, even where no "never passes" rule
+matches them: a name that starts with `LD_`, `DYLD_`, `GIT_`, `PNPM_CONFIG_`, `NPM_CONFIG_`, `YARN_`
+(through such a setting pnpm sets `NODE_OPTIONS` for every script it starts), `OPENSSL_` or
+`COREPACK_`; the names `BASH_ENV`, `ENV`, `PYTHONSTARTUP`, `PYTHONINSPECT`, `PYTHONUSERBASE`,
+`PYTHONPLATLIBDIR`, `PYTHONBREAKPOINT`, `PYTHONWARNINGS`, `NODE_PATH`, `JAVA_TOOL_OPTIONS`,
+`_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `CLASSPATH`, `PERL5OPT`, `PERL5LIB`, `PERLLIB`, `RUBYOPT`,
+`RUBYLIB`, `GCONV_PATH`, `PNPM_SCRIPT_SHELL`, `PREFIX`, `DESTDIR`, `NODE_TLS_REJECT_UNAUTHORIZED`,
+`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `SSL_CLIENT_CERT`, `REQUESTS_CA_BUNDLE`,
+`CURL_CA_BUNDLE`, `SSH_AUTH_SOCK`, `NETRC`, `PGPASSFILE`, `KUBECONFIG`, `DOCKER_CONFIG`, `MYSQL_PWD`
+and `GOOGLE_GHA_CREDS_PATH`; and a name that holds `API_KEY`, `ACCESS_KEY`, `PRIVATE`, `AUTH`,
+`COOKIE` or `BEARER` as a word (between underscores or at either end). Names are compared without
+case; a name such as `DATABASE_URL` stays allowed. Such a name is `[S2-MODEL]` when the model loads;
+the list applies to declared names only (the tool itself gives git some `GIT_*` variables, and the
+allow-list keeps `npm_config_cache`, `npm_config_store_dir` and `COREPACK_HOME`). The list is not
+complete and cannot be: other variables of the caller can hold credentials or change how a tool
+behaves. The gate is the approval at the base: an approver treats every declared name as visible to
+the checked code, because its value reaches every program that runs the code of the repository. A
+repository whose base vendors 0.2.0 first lands 0.2.1 and only then adds `env`: the judge runs the
+copy of the base, and 0.2.0 refuses a key it does not know.
 
 | Rule | Names |
 |---|---|

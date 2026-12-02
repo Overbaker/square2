@@ -7,7 +7,7 @@ import { GitError, isShallow, parentsOf, runGit, snapshotDiff, statusSnapshot, t
 import {
   MAX_SINCE_DAYS, WORKTREE_LABEL, checkoutDetached, replacePath, rewrittenError, commitsSince, mirrorNodeModules, resolveCommit, stageForce, withTemporaryWorktree,
 } from '../base/git/worktree.mjs';
-import { isOsError } from '../base/process.mjs';
+import { declaredEnvProblem, isOsError } from '../base/process.mjs';
 import { globProblem } from '../base/glob.mjs';
 import { validate } from '../base/schema.mjs';
 import { looksSecret } from '../base/secrets.mjs';
@@ -72,7 +72,7 @@ const RECORD_INSTEAD = 'write one guardrail record as JSON that matches schemas/
 const FIXTURES_INSTEAD = 'give a directory whose tree bad holds at least one regular file, with no link and no secret';
 const GIT_INSTEAD = 'make sure git works in this repository and run again';
 const PACKAGE_ENGINES = Object.freeze(['command', 'depcruise', 'eslint']);
-const POLICY_FIELDS = Object.freeze(['branch', 'approvers', 'max_exception_ttl_days', 'generated', 'commands', 'engines']);
+const POLICY_FIELDS = Object.freeze(['branch', 'approvers', 'max_exception_ttl_days', 'generated', 'commands', 'engines', 'env']);
 
 /** The replay could not judge the guardrail on a commit. */
 export class ReplayError extends ToolError {
@@ -335,6 +335,7 @@ const MINIMAL_POLICY = Object.freeze({
 function validField(key, value) {
   if (value === undefined || validate({ ...MINIMAL_POLICY, [key]: value }, { $ref: '#/$defs/policy' }, schema()).length > 0) return false;
   if (key === 'generated') return /** @type {string[]} */ (value).every((g) => globProblem(g) === null);
+  if (key === 'env') return /** @type {string[]} */ (value).every((name) => declaredEnvProblem(name) === null);
   return true;
 }
 
