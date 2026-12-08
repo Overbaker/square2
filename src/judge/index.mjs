@@ -8,7 +8,7 @@ import { gitVersion, mergeBase, mergeTree, repositoryRoot, treeBlob, treeEntry, 
 import { toolTreeSha256 } from '../base/tool-tree.mjs';
 import { parseJson } from '../model/evidence.mjs';
 import { MODEL_FILES, loadModelAt, modelDigest } from '../model/load.mjs';
-import { admittingApproval } from './approvals.mjs';
+import { admittingApproval, approvalSource } from './approvals.mjs';
 import { policyDigest, sortChanges } from './digest.mjs';
 import { fileChanges, watchedChanges } from './files.mjs';
 import { modelChanges } from './ratchet.mjs';
@@ -49,6 +49,8 @@ import { modelChanges } from './ratchet.mjs';
 export const MODEL_VERSION = 2;
 export const LEAST_GIT = Object.freeze({ major: 2, minor: 40 });
 export const POLICY_INSTEAD = 'keep the constraint, or get an approval at the base';
+/** What a change needs when the base's policy reads the approvals from the candidate. */
+export const POLICY_INSTEAD_CANDIDATE = `keep the constraint, or add an approval entry with the printed policy_digest to ${MODEL_FILES.approvals} in this change`;
 const PACKAGE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 /** The digest of a model that holds nothing, as the model layer gives it. */
 export const EMPTY_MODEL_DIGEST = modelDigest({ policy: {}, guardrails: [], architecture: null });
@@ -282,12 +284,16 @@ async function judge(options, seen, roots, cannot) {
     return { exitCode: EXIT_OK, stdout: '', stderr: text([notice, 'square2 judge: no change needs an approval']), ...tail, policy: verdict };
   }
   const digest = policyDigest(changes);
-  const approval = admittingApproval(base, digest);
-  const lines = [...changes.map(([key]) => formatDiagnostic('S2-POLICY', key, POLICY_INSTEAD)), `policy_digest: ${digest}`];
+  const inCandidate = approvalSource(base) === 'candidate' && candidate.present;
+  const approval = admittingApproval(base, digest, candidate.present ? candidate.model : null);
+  const instead = inCandidate ? POLICY_INSTEAD_CANDIDATE : POLICY_INSTEAD;
+  const lines = [...changes.map(([key]) => formatDiagnostic('S2-POLICY', key, instead)), `policy_digest: ${digest}`];
   if (approval) lines.push(`policy_approval: ${escapeLine(approval.id)} by ${escapeLine(approval.approver)}`);
   const summary = approval
-    ? `square2 judge: ${changes.length} change(s), admitted by the approval ${escapeLine(approval.id)} of the base`
-    : `square2 judge: ${changes.length} change(s) need an approval at the base: add an entry with policy_digest ${digest} to ${MODEL_FILES.approvals} on the base branch first`;
+    ? `square2 judge: ${changes.length} change(s), admitted by the approval ${escapeLine(approval.id)} of the ${inCandidate ? 'candidate' : 'base'}`
+    : inCandidate
+      ? `square2 judge: ${changes.length} change(s) need an approval: add an entry with policy_digest ${digest} to ${MODEL_FILES.approvals} in this change, by one of the approvers of the base`
+      : `square2 judge: ${changes.length} change(s) need an approval at the base: add an entry with policy_digest ${digest} to ${MODEL_FILES.approvals} on the base branch first`;
   return {
     exitCode: approval ? EXIT_OK : EXIT_FINDINGS,
     stdout: text(lines),

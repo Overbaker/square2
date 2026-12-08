@@ -38,6 +38,13 @@
           "x-policy": "permissions",
           "minItems": 1
         },
+        "approval_source": {
+          "description": "Where the judge reads the approval entries: base (the default) reads them from the base only; candidate reads them from the merged tree, so an approval may travel in the change it approves. The approvers and this field are always read from the base. A change needs an approval.",
+          "enum": [
+            "base",
+            "candidate"
+          ]
+        },
         "protected": {
           "description": "Paths compared by git object; a change needs an approval.",
           "$ref": "#/$defs/globs",

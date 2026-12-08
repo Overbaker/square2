@@ -104,6 +104,8 @@ A consumer keeps one of the two jobs. Three more limits of the workflow:
 - **The job judges the base commit that its event names.** An approval that lands on the
   integration branch after the pull request was opened is seen only after the branch of the pull
   request is updated with the integration branch.
+  When `approval_source` of the base's policy is `"candidate"`, an approval that the pull request
+  itself carries is seen at once; an approval on the integration branch still needs the update.
 - **On the pull request that adopts the tool, the job on `pull_request_target` does not run**, when
   the workflow file is not yet on the default branch. Land the workflow file first.
 
@@ -114,6 +116,13 @@ The `approver` of an entry is a text that the judge compares with `approvers`; i
 who wrote the entry. So whoever can merge into the base can approve a weaker model, in two pull
 requests. Guard `.square2/` with a review rule of the host: an owners file with a required review
 by the approvers, or a rule on that path.
+
+When `approval_source` of the base's policy is `"candidate"`, the judge reads the entries from the
+candidate, so an approval may come in the pull request that it approves, and whoever can merge can
+approve in one pull request. The judge then no longer shows that the approval landed before the
+change. It still reads `approvers` and `approval_source` from the base, so a pull request cannot
+add its own approver or turn the option on for itself. The review rule of the host on `.square2/`
+is then the only separation between the author and the approver.
 
 ### What `check` catches and the judge does not
 

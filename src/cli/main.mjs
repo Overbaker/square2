@@ -1178,7 +1178,7 @@ async function baselineWrite(c, mode) {
   const approval = c.args.values.get('--approval');
   const approvals = model.evidence.approvals;
   if (mode === 'grow' && !approvals.some((a) => a.id === approval)) {
-    throw usage(`${MODEL_FILES.approvals} has no record ${JSON.stringify(approval)}, so the baseline cannot grow`, `add the approval to ${MODEL_FILES.approvals} on the base branch first, then run baseline grow --approval <id>`);
+    throw usage(`${MODEL_FILES.approvals} has no record ${JSON.stringify(approval)}, so the baseline cannot grow`, `add the approval to ${MODEL_FILES.approvals} first: on the base branch, or in this change when the base's policy.approval_source is "candidate"; then run baseline grow --approval <id>`);
   }
   const r = await runCheck({ root: c.root, today: c.today(), run: c.io.run, resolveBin: c.io.resolveBin });
   if (r.exitCode === 2) {

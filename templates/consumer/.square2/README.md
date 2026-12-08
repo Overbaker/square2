@@ -9,7 +9,8 @@ square² has three parts here:
   time is an entry of `exceptions.json`.
 - **Judge** (`.github/workflows/square2-judge.yml`): a pull request cannot weaken the checks that judge
   it. The judge compares the model, the evidence and the protected files of the base with the result
-  of merging the pull request, and asks for an approval that is already in the base.
+  of merging the pull request, and asks for an approval that is already in the base (or in the pull
+  request itself, when the policy sets `"approval_source": "candidate"`).
 - **Review** (`.github/workflows/square2-review.yml`): once a day, a model from a different family
   than the commits' authors reviews the new commits on the integration branch. Findings become issues.
 
@@ -168,6 +169,11 @@ The tool writes `baseline.json` and `lock.json` itself.
   runs on it. CONSUMER: your integration branch (also in the three workflows).
 - `approvers`: who may approve a change that the judge reports or baseline growth. CONSUMER: your
   logins.
+- `approval_source`: optional, where the judge reads the entries of `approvals.json`: `"base"`
+  (the default) reads them from the base only; `"candidate"` reads them from the result of merging
+  the pull request, so an approval may come in the pull request that it approves (see "One pull
+  request"). The judge always reads this key and `approvers` from the base, and a change of either
+  needs an approval. CONSUMER: optional.
 - `protected`: paths whose change needs an approval: what the comparison of the model does not see
   and what runs the checks. The starter list holds the hook (`.githooks/pre-push`) and the square²
   workflows (`.github/workflows/square2-*.yml`): a pull request that weakens them could skip a
@@ -266,8 +272,9 @@ tree.
 ## Approvals and exceptions
 
 `.square2/approvals.json` holds `"schema_version": 2` and a list `approvals`. An entry counts only
-when it is on the base of the pull request; adding one, or adding `policy_digest` to one, is free.
-Each entry has these keys:
+when it is on the base of the pull request, or in the result of merging the pull request when the
+base's policy sets `"approval_source": "candidate"`; adding one, or adding `policy_digest` to one,
+is free. Each entry has these keys:
 
 - `id`: a name of the approval, cited by `baseline grow --approval <id>`.
 - `approver`: a login of `approvers`.
@@ -434,6 +441,25 @@ file do not merge, and the judge then stops with `[S2-JUDGE]`.
 
 3. The author updates the branch. The job prints `policy_approval: debug-output by your-login` and
    passes.
+
+### One pull request
+
+The three ways above hold for the default, `"approval_source": "base"`. When the policy on the
+integration branch sets `"approval_source": "candidate"`, the approval comes in the same pull
+request, and the approver must still be a login of `approvers` of the policy on the integration
+branch:
+
+1. The author makes the change and opens the pull request. The judge job fails and prints the
+   changes and the digest; each `Instead:` says to add an approval entry with the printed
+   `policy_digest` to `.square2/approvals.json` in this change.
+2. The author adds the entry with that digest to `.square2/approvals.json` in the same pull request
+   and pushes. The job prints `policy_approval: <id> by <approver>` and passes.
+3. When the integration branch moves and the digest changes, the job fails again with the new
+   digest. The author replaces the digest in the entry and pushes.
+
+Two open pull requests that both append an entry to `.square2/approvals.json` still do not merge
+in git. The one that lands later merges the integration branch into its branch, keeps both
+entries, and pushes.
 
 ## A first guardrail
 

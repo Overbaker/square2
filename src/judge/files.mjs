@@ -5,6 +5,7 @@ import { matchAny } from '../base/glob.mjs';
 import { treeBlob, treeDiff } from '../base/git/tree.mjs';
 import { parseJson } from '../model/evidence.mjs';
 import { MODEL_FILES } from '../model/load.mjs';
+import { approvalSource } from './approvals.mjs';
 
 /** @typedef {import('./digest.mjs').PolicyChange} PolicyChange */
 /** @typedef {{ policy: Record<string, any>, guardrails: ReadonlyArray<Record<string, any>> }} BaseModel */
@@ -154,7 +155,10 @@ async function jsonAt(root, tree, path, cache) {
 
 /**
  * The watched values of the base (`policy.watched`, entries `<path>#<JSON pointer>`): a value that
- * the base holds and that the candidate changes or no longer holds is `watched <entry>`.
+ * the base holds and that the candidate changes or no longer holds is `watched <entry>`. When the
+ * base's `policy.approval_source` is `candidate`, an entry inside `.square2/approvals.json` is not
+ * compared: the approval of the change is written there, and it must not move the digest it
+ * names.
  * @param {string} root
  * @param {string} baseTree
  * @param {string} candidateTree
@@ -163,6 +167,7 @@ async function jsonAt(root, tree, path, cache) {
  */
 export async function watchedChanges(root, baseTree, candidateTree, base) {
   const watched = Array.isArray(base.policy.watched) ? [...base.policy.watched].sort(compareStrings) : [];
+  const fromCandidate = approvalSource(base) === 'candidate';
   /** @type {Map<string, unknown>} */
   const cache = new Map();
   /** @type {PolicyChange[]} */
@@ -171,6 +176,7 @@ export async function watchedChanges(root, baseTree, candidateTree, base) {
     if (typeof entry !== 'string' || !entry.includes('#')) continue;
     const hash = entry.indexOf('#');
     const path = entry.slice(0, hash);
+    if (fromCandidate && path === MODEL_FILES.approvals) continue;
     const pointer = entry.slice(hash + 1);
     const before = resolvePointer(await jsonAt(root, baseTree, path, cache), pointer);
     if (!before.found || before.value === undefined) continue;

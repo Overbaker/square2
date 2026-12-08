@@ -1,6 +1,6 @@
 {
   "name": "square2",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "square² (方方): enforceable repository laws that coding agents and PRs cannot weaken — deterministic CI gates, base-copy policy judge, advisory cross-family review",
   "homepage": "https://github.com/Overbaker/square2#readme",
   "repository": {
