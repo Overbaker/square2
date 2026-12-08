@@ -117,6 +117,15 @@ test('require_reason: any change is a change', () => {
   }
 });
 
+test('approval_source: any change is a change, in both directions and to or from no field', () => {
+  /** @param {unknown} a @param {unknown} b */
+  const keys = (a, b) => changedKeys(setAt(model, ['policy', 'approval_source'], a), setAt(model, ['policy', 'approval_source'], b));
+  for (const [a, b] of [['base', 'candidate'], ['candidate', 'base'], [ABSENT, 'candidate'], ['candidate', ABSENT], [ABSENT, 'base'], ['base', ABSENT]]) {
+    assert.deepEqual(keys(a, b), ['policy.approval_source'], `${String(a)} to ${String(b)}`);
+  }
+  assert.deepEqual(keys('candidate', 'candidate'), []);
+});
+
 test('removing a guardrail is a change and adding one is free; kind, layer, class, level and check need an approval', () => {
   const index = model.guardrails.findIndex((g) => g.id === ENGINE_ID);
   assert.deepEqual(changedKeys(model, setAt(model, ['guardrails', index], ABSENT)), [`guardrails.${ENGINE_ID}`]);

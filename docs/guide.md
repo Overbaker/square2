@@ -382,6 +382,10 @@ integration branch. The roles:
   which the judge passes because an approval is free to add. Whoever can merge into the integration
   branch can do this; the review rule of the host on `.square2/` decides who that is.
 
+These roles hold for the default, `"approval_source": "base"`. When the policy on the integration
+branch sets `"approval_source": "candidate"`, the approval may come in the same pull request (see
+"One pull request" below).
+
 ### A weaker guardrail
 
 1. The author changes `"state": "enforce"` to `"state": "observe"` and opens the pull request. The
@@ -425,6 +429,26 @@ integration branch. The roles:
    finding is excepted); the judge prints `[S2-POLICY] exceptions.<id>` and the digest.
 2. The approver lands an entry with that digest on the integration branch.
 3. The author updates the branch. The job prints `policy_approval` and passes.
+
+### One pull request
+
+When the policy on the integration branch sets `"approval_source": "candidate"`, the judge reads
+the entries of `.square2/approvals.json` from the result of merging the pull request. The
+approver must still be a login of `approvers` of the policy on the integration branch.
+
+1. The author makes the change and opens the pull request. The judge job fails and prints the
+   changes and the digest, with `Instead: keep the constraint, or add an approval entry with the
+   printed policy_digest to .square2/approvals.json in this change`.
+2. The author adds an entry with that digest to `.square2/approvals.json` in the same pull request
+   and pushes. The job prints `policy_approval: <id> by <approver>` and passes. For a grown
+   baseline, the record without a digest can come in the same pull request too: add it, run
+   `square2 baseline grow --approval <id>`, then add the printed digest to it.
+3. When the integration branch moves and the digest changes, the job fails again with the new
+   digest. Replace the digest in the entry and push.
+
+Two open pull requests that both append an entry to `.square2/approvals.json` still do not merge
+in git. The one that lands later merges the integration branch into its branch, keeps both
+entries, and pushes.
 
 To see the verdict before you open the pull request, run the judge locally against the integration
 branch:

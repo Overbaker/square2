@@ -210,12 +210,22 @@ can edit.
 program of the candidate. The candidate is the result of merging the head into the base. The
 schema marks for each field which direction is weaker; a field without a mark needs an approval
 for any change. Each change is printed with one digest, and an entry of the base's
-`approvals.json` with that digest, by an approver of the base's policy, admits the changes.
+`approvals.json` with that digest, by an approver of the base's policy, admits the changes. A
+repository may opt in with `"approval_source": "candidate"` in the base's policy: then the judge
+reads the entries from the candidate, so an approval may come in the change that it approves. The
+default stays `"base"`. The approvers and `approval_source` are always read from the base, the
+digest is the same, and the judge still reads data only.
 
 **Why.** A change must not weaken the checks that judge it, and judging it must not run it. The
-merge result catches a branch that passes against an old base and lands a weaker state.
+merge result catches a branch that passes against an old base and lands a weaker state. The
+option exists for a repository where many pull requests are open in parallel on one integration
+branch: there an approval at the base costs a second pull request for each change, and it is void
+when the base moves under it and the digest changes. With `"candidate"`, the judge no longer
+shows that the approval landed before the change; the review rule of the host on `.square2/` is
+the separation.
 
-**Rejected.** Judging the head alone; approvals that live in the change itself.
+**Rejected.** Judging the head alone; approvals that live in the change itself as the default; an
+approver or an `approval_source` that the change itself sets.
 
 <a id="adoption"></a>
 ## Adoption and the way back

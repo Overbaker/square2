@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:square2:schema:approvals:v2",
   "title": "square2 approvals",
-  "description": "Approvals of a weaker model. An approval counts only when it is in the base and its approver is in the base policy.approvers.",
+  "description": "Approvals of a weaker model. An approval counts only when its approver is in the base policy.approvers and it is in the base, or in the candidate (the merged tree) when the base policy.approval_source is candidate.",
   "type": "object",
   "additionalProperties": false,
   "required": [

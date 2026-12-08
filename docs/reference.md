@@ -82,7 +82,8 @@ key that the schema always requires; a key that only some cases require says whi
 | `$schema` | no | description | a path or link to the schema for an editor; the tool does not read it |
 | `schema_version` | yes | | `2` |
 | `branch` | yes | (none) | the integration branch; `square2 get branch` prints it |
-| `approvers` | yes | permissions | logins whose approval at the base admits a weaker model |
+| `approvers` | yes | permissions | logins whose approval admits a weaker model; the judge reads them from the base |
+| `approval_source` | no | (none) | where the judge reads the entries of `approvals.json`: `"base"` (the default) reads them from the base only; `"candidate"` reads them from the candidate, so an approval may come in the change that it approves; the judge always reads this key and `approvers` from the base |
 | `protected` | yes | coverage | globs of paths that the judge compares by git object; a change of such a path needs an approval |
 | `watched` | no | coverage | values inside tracked JSON files, written `<path>#<JSON pointer>`, for example `package.json#/scripts/test` |
 | `max_exception_ttl_days` | yes | maximum | the longest time an exception may live, in days |
@@ -513,7 +514,15 @@ An exception:
 
 ### `approvals.json`
 
-Adding an approval is free. An approval counts only when it is on the base.
+Adding an approval is free. An approval counts only when its `approver` is a login of `approvers`
+of the base's policy, and when it is on the base. When `approval_source` of the base's policy is
+`"candidate"`, the judge reads the entries from the candidate instead: an entry that the change
+itself adds counts, and so does an entry that is already on the base, because the candidate holds
+it too. A change cannot add its own approver: `approvers` and `approval_source` come from the base,
+and a change of either needs an approval. Two cases follow from `"candidate"`: a change that
+removes the model has no candidate entries, so the entries of the base count for it; and an entry
+of `watched` inside `.square2/approvals.json` is not compared, because the approval of the change
+is written there and must not move the digest that it names.
 
 <!-- keys: approvals.v2.json# -->
 | Key | Required | Meaning |
@@ -820,7 +829,7 @@ code is one line `[S2-TOOL] internal error: <message>`, with its stack on standa
 | `[S2-WROTE]` | 2 | `check` or `replay` changed a tracked or unignored path |
 | `[S2-BASELINE-STALE]` | 1 | the baseline lists more findings than the tree has; run `square2 baseline shrink` |
 | `[S2-EXCEPTION-EXPIRED]` | 1 | `exceptions lint`: an exception has expired and covers nothing |
-| `[S2-POLICY]` | 1 | `judge`: one change that needs an approval at the base |
+| `[S2-POLICY]` | 1 | `judge`: one change that needs an approval at the base, or in the change itself when `approval_source` of the base's policy is `"candidate"` |
 | `[S2-ADOPTION]` | 0 | `judge`: the base has no `.square2/policy.json`, so there is nothing to weaken; it comes before any other check of the base, also before the comparison of the running copy with a `.square2/lock.json` that the base still holds from an older tool |
 | `[S2-JUDGE]` | 2 | `judge`: the head does not merge cleanly into the base, the histories are unrelated, or the candidate's model has a format that this tool does not read |
 | `[S2-GIT]` | 2 | review: git failed on the reviewed range |

@@ -178,6 +178,18 @@ test('a schema error in one record keeps the rules of the others', () => {
   assert.deepEqual(res.guardrails.map((g) => g.id).sort(), [ENGINE_ID, 'S2-TESTS-RUN']);
 });
 
+test('policy: approval_source is base or candidate, has no default and no mark; any other value is invalid', () => {
+  assert.deepEqual(parse((m) => { m.policy.approval_source = 'base'; }).diagnostics, []);
+  assert.equal(parse((m) => { m.policy.approval_source = 'candidate'; }).policy.approval_source, 'candidate');
+  assert.equal(parse().policy.approval_source, undefined);
+  for (const value of ['head', 'Candidate', '', null, true, ['candidate']]) {
+    assertRejected(parse((m) => { m.policy.approval_source = value; }), '/approval_source must be one of "base", "candidate"');
+  }
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/model.v2.json', import.meta.url), 'utf8'));
+  const field = schema.$defs.policy.properties.approval_source;
+  assert.deepEqual([field['x-policy'], field.default, schema.$defs.policy.required.includes('approval_source')], [undefined, undefined, false]);
+});
+
 test('policy: required keys, defaults, unknown keys and the schema marks', () => {
   for (const key of ['branch', 'approvers', 'protected', 'max_exception_ttl_days', 'vendored_path']) {
     assertRejected(parse((m) => { delete m.policy[key]; }), `.square2/policy.json / lacks required property "${key}"`);
