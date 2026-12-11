@@ -9,6 +9,7 @@ import { check as units } from './builtin/units.mjs';
 import { check as command } from './engines/command.mjs';
 import { check as depcruise } from './engines/depcruise.mjs';
 import { check as eslint } from './engines/eslint.mjs';
+import { check as oxlint } from './engines/oxlint.mjs';
 import { check as pattern } from './engines/pattern.mjs';
 import { check as ruff } from './engines/ruff.mjs';
 import { check as suppressions } from './engines/suppressions.mjs';
@@ -55,7 +56,7 @@ import { check as suppressions } from './engines/suppressions.mjs';
  */
 
 /** @type {Readonly<Record<string, Check>>} */
-export const ENGINE_CHECKS = Object.freeze({ command, depcruise, eslint, pattern, ruff, suppressions });
+export const ENGINE_CHECKS = Object.freeze({ command, depcruise, eslint, oxlint, pattern, ruff, suppressions });
 
 /** @type {Readonly<Record<string, Check>>} */
 export const CHECKS = Object.freeze({ ...ENGINE_CHECKS, generated, ledger, registries, reserved, sync, units });

@@ -180,7 +180,7 @@ The tool writes `baseline.json` and `lock.json` itself.
   check without touching the model. The model files are not listed: the judge compares them as
   data, so a new guardrail with its fixtures stays free. Every glob must match a file of the
   repository. CONSUMER: add your own paths: the configuration files of your engines (for example
-  `.dependency-cruiser.cjs`, `eslint.config.mjs`, `ruff.toml`), the scripts that a `command`
+  `.dependency-cruiser.cjs`, `eslint.config.mjs`, `oxlint.config.ts`, `ruff.toml`), the scripts that a `command`
   guardrail runs from a directory, and every other file that your guardrails depend on.
 - `watched`: values inside tracked JSON files whose change needs an approval, as `<path>#<JSON
   pointer>`, for example `package.json#/scripts/test`. CONSUMER: optional.
@@ -193,7 +193,8 @@ The tool writes `baseline.json` and `lock.json` itself.
 - `vendored_path`: where the vendored copy of square² lives (also in the hook and in all three
   workflows).
 - `engines`: CONSUMER, only the engines your guardrails use, for example
-  `"depcruise": { "config": ".dependency-cruiser.cjs" }`, `"eslint": { "config": "eslint.config.mjs" }`
+  `"depcruise": { "config": ".dependency-cruiser.cjs" }`, `"eslint": { "config": "eslint.config.mjs" }`,
+  `"oxlint": { "config": ".oxlintrc.json" }`
   and `"ruff": { "command": ["uvx", "ruff==<version>"] }`. A configuration that an engine finds by its
   default name is protected only when `protected` lists it.
 - `env`: optional, exact names of environment variables that the programs which run your code

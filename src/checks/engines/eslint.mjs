@@ -1,8 +1,7 @@
 import { existsSync } from 'node:fs';
-import { join, posix } from 'node:path';
-import { globExamples } from '../../base/glob.mjs';
+import { join } from 'node:path';
 import { mapConcurrent } from '../../base/process.mjs';
-import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, nodeBin, noticeProgram, optionsOf, readSource, relativeToRoot, ruleSelector, start, toolVersion } from '../engine-util.mjs';
+import { absoluteContext, absoluteTargets, engineFailed, engineMissing, excludesOf, fixtureVirtualPath, nodeBin, noticeProgram, optionsOf, readSource, relativeToRoot, ruleSelector, start, toolVersion } from '../engine-util.mjs';
 
 /** @typedef {import('../index.mjs').Guardrail} Guardrail */
 /** @typedef {import('../index.mjs').RawFinding} RawFinding */
@@ -106,62 +105,6 @@ function configFile(ctx) {
     throw engineMissing('no ESLint config found in the repository root', 'add eslint.config.mjs to the repository root or set policy.engines.eslint.config');
   }
   return file;
-}
-
-/**
- * @param {string} path
- * @returns {boolean} whether the path stays inside the repository
- */
-function insideRepository(path) {
-  const p = posix.normalize(path);
-  return p !== '..' && !p.startsWith('../') && !posix.isAbsolute(p) && p !== '.';
-}
-
-/**
- * The places where a fixture file can stand for one example of a scope glob, in the order they are tried.
- * @param {string} example
- * @param {string} rel fixture-relative path
- * @returns {string[]}
- */
-function placesFor(example, rel) {
-  const dir = posix.dirname(example);
-  /** @param {string} path */
-  const under = (path) => (dir === '.' ? path : `${dir}/${path}`);
-  const places = [under(`__square2_fixture__/${rel}`), `${example}/__square2_fixture__/${rel}`];
-  if (!rel.includes('/')) places.push(under(`__square2_fixture__${rel}`));
-  places.push(under(rel));
-  const ext = posix.extname(rel);
-  if (ext !== '' && posix.extname(example) === ext) places.push(example);
-  return places;
-}
-
-/**
- * Where a fixture file is presented to ESLint: inside the guardrail's scope, so the repository's
- * `files` globs and base path apply even when the fixtures live outside the repository. For each
- * scope glob in order and each of its examples, the places of `placesFor` are tried; the first
- * that the guardrail selects and that stays inside the repository wins.
- * @param {{ scope?: string[], exclude?: string[] }} guardrail
- * @param {string} rel fixture-relative path
- * @param {string[]} [excludes] global excludes
- * @returns {string | null} repository-relative virtual path, or null when no place is in scope
- */
-export function fixtureVirtualPath(guardrail, rel, excludes = []) {
-  const select = ruleSelector(guardrail, excludes);
-  for (const glob of guardrail.scope ?? []) {
-    /** @type {string[]} */
-    let examples;
-    try {
-      examples = globExamples(glob);
-    } catch {
-      continue;
-    }
-    for (const example of examples) {
-      for (const place of placesFor(example, rel)) {
-        if (insideRepository(place) && select(place)) return posix.normalize(place);
-      }
-    }
-  }
-  return null;
 }
 
 /**

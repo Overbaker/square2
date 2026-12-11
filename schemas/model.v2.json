@@ -86,6 +86,7 @@
               "command",
               "depcruise",
               "eslint",
+              "oxlint",
               "pattern",
               "ruff",
               "suppressions"

@@ -49,7 +49,7 @@ function assertRejected(res, expected) {
 test('the constants', () => {
   assert.deepEqual(Object.entries(STATE_RANK).sort((a, b) => a[1] - b[1]).map(([s]) => s), ['retired', 'demoted', 'proposed', 'observe', 'enforce']);
   assert.deepEqual([...STATES], ['retired', 'demoted', 'proposed', 'observe', 'enforce']);
-  assert.deepEqual([...ENGINES], ['command', 'depcruise', 'eslint', 'pattern', 'ruff', 'suppressions']);
+  assert.deepEqual([...ENGINES], ['command', 'depcruise', 'eslint', 'oxlint', 'pattern', 'ruff', 'suppressions']);
   assert.equal(BUILTIN_IDS.length, 9);
   assert.ok(BUILTIN_IDS.every((id) => id.startsWith('ARCH-')));
   for (const state of STATES) assert.equal(runs({ state }), state === 'observe' || state === 'enforce');

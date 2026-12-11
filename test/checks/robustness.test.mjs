@@ -120,6 +120,7 @@ test('suppressions: a file that the lexer cannot read is named with the reason',
 
 const TREE = {
   'eslint.config.mjs': 'export default [];\n',
+  '.oxlintrc.json': '{}\n',
   '.dependency-cruiser.json': '{ "forbidden": [] }\n',
   'src/a.ts': "import pg from 'pg';\nconsole.log(pg);\n// @ts-ignore\nexport const token = 'MARK';\n",
   'python/a.py': 'import requests  # noqa\n',
@@ -130,6 +131,7 @@ const ONE = {
   command: guardrail('S2-CMD-ONE', 'command', { argv: ['node', '-e', 'console.log(JSON.stringify({ path: require("node:path").join(process.env.SQUARE2_ROOT, "src/a.ts"), subject: "x" }))'] }),
   depcruise: guardrail('S2-DEP-NO-VENDOR', 'depcruise'),
   eslint: guardrail('S2-LINT-NO-CONSOLE', 'eslint', { rule: 'no-console' }),
+  oxlint: guardrail('S2-OX-NO-CONSOLE', 'oxlint', { rule: 'no-console' }),
   pattern: guardrail('S2-PAT-MARK', 'pattern', { pattern: 'MARK' }),
   ruff: guardrail('S2-PY-ONE', 'ruff', { select: 'TID251' }),
   suppressions: guardrail('S2-SUP-ONE', 'suppressions'),
@@ -192,7 +194,7 @@ test('depcruise: a reader result is used only after exit 0 and as one JSON objec
   assert.equal((await CHECKS.depcruise.check(engineContext({ root: noisy, guardrails: [g] }))).findings.length, 1, 'a configuration may print while it loads');
 });
 
-for (const name of ['depcruise', 'eslint', 'ruff']) {
+for (const name of ['depcruise', 'eslint', 'oxlint', 'ruff']) {
   test(`${name}: tool output that is JSON of the wrong shape is S2-ENGINE-FAILED in check and checkMany`, async () => {
     const root = writeTree(engineTemp(), TREE);
     for (const stdout of ['{}', 'null', '123', '"oops"', '{"summary":{}}', '{"summary":{"violations":{}}}']) {
@@ -215,7 +217,7 @@ test('depcruise: specifier matching needs the modules of the output', async () =
 /** @type {import('../../src/base/process.mjs').Run} */
 const stopped = async () => ({ code: null, signal: 'SIGTERM', stdout: '', stderr: '' });
 
-for (const name of ['command', 'depcruise', 'eslint', 'ruff', 'suppressions']) {
+for (const name of ['command', 'depcruise', 'eslint', 'oxlint', 'ruff', 'suppressions']) {
   test(`${name}: a program stopped by a signal is S2-ENGINE-FAILED, not S2-ENGINE-MISSING`, async () => {
     const root = writeTree(engineTemp(), TREE);
     const ctx = engineContext({ root, repoRoot: name === 'suppressions' ? REPO : root, guardrails: [ONE[name]], run: stopped });

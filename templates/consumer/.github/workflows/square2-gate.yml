@@ -52,7 +52,7 @@ jobs:
           node-version: 22
           package-manager-cache: false
       # CONSUMER: install the tools that the engines of your guardrails run (square² itself needs only node).
-      # Node engines (dependency-cruiser, eslint) resolve the project's own install, so install the
+      # Node engines (dependency-cruiser, eslint, oxlint) resolve the project's own install, so install the
       # workspace as CI normally does; the pnpm store is cached by setup-node.
       # - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       # - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

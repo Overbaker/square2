@@ -4,8 +4,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { run } from '../../src/base/process.mjs';
 import { ToolError } from '../../src/base/diagnostics.mjs';
-import { fixtureFiles, resolveNodeBin } from '../../src/checks/engine-util.mjs';
-import { check, fixtureVirtualPath, mapEslintOutput } from '../../src/checks/engines/eslint.mjs';
+import { fixtureFiles, fixtureVirtualPath, resolveNodeBin } from '../../src/checks/engine-util.mjs';
+import { check, mapEslintOutput } from '../../src/checks/engines/eslint.mjs';
 import { cleanupEngineTemps, engineContext, engineTemp, guardrail, writeTree } from '../support/engine-context.mjs';
 import { recordingRun } from '../support/engine-fakes.mjs';
 

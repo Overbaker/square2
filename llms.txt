@@ -22,7 +22,7 @@
 
 ## Engines and built-in checks
 
-- **Engines**: `pattern` (built-in regex, 2s per-file timeout), `suppressions` (JS/TS via repository `typescript` package, Python built-in), `eslint`, `depcruise` (dependency-cruiser), `ruff`, `command` (any executable emitting JSON lines `{"path", "line", "subject"}`).
+- **Engines**: `pattern` (built-in regex, 2s per-file timeout), `suppressions` (JS/TS via repository `typescript` package, Python built-in), `eslint`, `oxlint`, `depcruise` (dependency-cruiser), `ruff`, `command` (any executable emitting JSON lines `{"path", "line", "subject"}`).
 - **Built-in checks**: `ARCH-UNIT`, `ARCH-EXPORTS`, `ARCH-TSCONFIG`, `ARCH-GENERATED`, `ARCH-REGISTRY`, `ARCH-RESERVED`, `ARCH-SYNC`, `ARCH-LEDGER`, `ARCH-POLICY`.
 
 ## Non-goals and limits

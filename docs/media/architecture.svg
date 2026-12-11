@@ -63,7 +63,7 @@
     <text x="54" y="281">3. Run selftest on <tspan class="mono" font-size="10">bad/</tspan> &amp; <tspan class="mono" font-size="10">good/</tspan> fixtures</text>
 
     <rect x="44" y="292" width="256" height="22" rx="4" fill="#0E131D" stroke="#1E293B"/>
-    <text x="54" y="307">4. Run 6 engines + <tspan class="mono" font-size="10">ARCH-*</tspan> in parallel</text>
+    <text x="54" y="307">4. Run 7 engines + <tspan class="mono" font-size="10">ARCH-*</tspan> in parallel</text>
 
     <rect x="44" y="318" width="256" height="22" rx="4" fill="#0E131D" stroke="#1E293B"/>
     <text x="54" y="333">5. Classify baseline &amp; TTL exceptions</text>

@@ -17,6 +17,7 @@ const ENV_TOOL = fileURLToPath(new URL('../support/engine-env-tool.mjs', import.
 /** A tree on which every engine finds something for both of its guardrails. */
 const TREE = {
   'eslint.config.mjs': 'export default [];\n',
+  '.oxlintrc.json': '{}\n',
   '.dependency-cruiser.json': '{ "forbidden": [] }\n',
   'src/a.ts': "import pg from 'pg';\nimport o from 'other';\nconsole.log(pg, o); debugger;\n// @ts-ignore\nexport const token = 'MARK';\n",
   'python/a.py': 'import requests  # noqa\n',
@@ -33,6 +34,7 @@ const PAIRS = {
   ],
   depcruise: [guardrail('S2-DEP-NO-VENDOR', 'depcruise'), guardrail('S2-DEP-OTHER-RULE', 'depcruise')],
   eslint: [guardrail('S2-LINT-NO-CONSOLE', 'eslint', { rule: 'no-console' }), guardrail('S2-LINT-NO-DEBUGGER', 'eslint', { rule: 'no-debugger' })],
+  oxlint: [guardrail('S2-OX-NO-CONSOLE', 'oxlint', { rule: 'no-console' }), guardrail('S2-OX-NO-DEBUGGER', 'oxlint', { rule: 'eslint/no-debugger' })],
   pattern: [guardrail('S2-PAT-MARK', 'pattern', { pattern: 'MARK' }), guardrail('S2-PAT-TOKEN', 'pattern', { pattern: 'token' })],
   ruff: [guardrail('S2-PY-ONE', 'ruff', { select: 'TID251' }), guardrail('S2-PY-TWO', 'ruff')],
   suppressions: [guardrail('S2-SUP-ONE', 'suppressions'), guardrail('S2-SUP-TWO', 'suppressions', {}, { require_reason: true })],
@@ -70,6 +72,7 @@ const MISSING = {
   command: (root) => engineContext({ root, guardrails: [guardrail('S2-CMD-X', 'command', { argv: ['square2-no-such-tool-xyz'] })], run }),
   depcruise: (root) => engineContext({ root, guardrails: [PAIRS.depcruise[0]], run, resolveBin: null }),
   eslint: (root) => engineContext({ root, guardrails: [PAIRS.eslint[0]], run, resolveBin: null }),
+  oxlint: (root) => engineContext({ root, guardrails: [PAIRS.oxlint[0]], run, resolveBin: null }),
   ruff: (root) => engineContext({ root, guardrails: [PAIRS.ruff[0]], policy: { engines: { ruff: { command: ['square2-no-such-ruff'] } } }, run }),
   suppressions: (root) => engineContext({ root, guardrails: [PAIRS.suppressions[0]], run }),
 };
@@ -95,7 +98,7 @@ test('pattern: needs no tool and starts no program', async () => {
   assert.equal(rec.calls.length, 0);
 });
 
-for (const name of ['command', 'depcruise', 'eslint', 'ruff', 'suppressions']) {
+for (const name of ['command', 'depcruise', 'eslint', 'oxlint', 'ruff', 'suppressions']) {
   test(`${name}: output that cannot be read is S2-ENGINE-FAILED`, async () => {
     const root = repoTree(name);
     for (const stdout of ['', 'not json', '{"half": ']) {
@@ -110,6 +113,7 @@ const ENV = {
   command: (root, r) => engineContext({ root, guardrails: [guardrail('S2-CMD-ENV', 'command', { argv: ['node', ENV_TOOL, 'command'] })], run: r }),
   depcruise: (root, r) => engineContext({ root, guardrails: [PAIRS.depcruise[0]], run: r, resolveBin: (name) => [process.execPath, ENV_TOOL, name] }),
   eslint: (root, r) => engineContext({ root, guardrails: [PAIRS.eslint[0]], run: r, resolveBin: (name) => [process.execPath, ENV_TOOL, name] }),
+  oxlint: (root, r) => engineContext({ root, guardrails: [PAIRS.oxlint[0]], run: r, resolveBin: (name) => [process.execPath, ENV_TOOL, name] }),
   ruff: (root, r) => engineContext({ root, guardrails: [PAIRS.ruff[0]], policy: { engines: { ruff: { command: [process.execPath, ENV_TOOL, 'ruff'] } } }, run: r }),
 };
 

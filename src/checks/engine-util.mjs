@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, posix, relative, win32 } from 'nod
 import { ToolError } from '../base/diagnostics.mjs';
 import { isDirectory } from '../base/git.mjs';
 import { toPosixPath } from '../base/fingerprint.mjs';
-import { isPattern, matchAny } from '../base/glob.mjs';
+import { globExamples, isPattern, matchAny } from '../base/glob.mjs';
 import { noticeProgram, realRoot } from '../base/notices.mjs';
 
 /** @typedef {import('../model/guardrails.mjs').Guardrail} Guardrail */
@@ -292,6 +292,62 @@ export function ruleSelector(guardrail, extraExcludes) {
   const scope = guardrail.scope ?? [];
   const excludes = [...(guardrail.exclude ?? []), ...extraExcludes];
   return (path) => matchAny(path, scope) && !matchAny(path, excludes);
+}
+
+/**
+ * @param {string} path
+ * @returns {boolean} whether the path stays inside the repository
+ */
+function insideRepository(path) {
+  const p = posix.normalize(path);
+  return p !== '..' && !p.startsWith('../') && !posix.isAbsolute(p) && p !== '.';
+}
+
+/**
+ * The places where a fixture file can stand for one example of a scope glob, in the order they are tried.
+ * @param {string} example
+ * @param {string} rel fixture-relative path
+ * @returns {string[]}
+ */
+function placesFor(example, rel) {
+  const dir = posix.dirname(example);
+  /** @param {string} path */
+  const under = (path) => (dir === '.' ? path : `${dir}/${path}`);
+  const places = [under(`__square2_fixture__/${rel}`), `${example}/__square2_fixture__/${rel}`];
+  if (!rel.includes('/')) places.push(under(`__square2_fixture__${rel}`));
+  places.push(under(rel));
+  const ext = posix.extname(rel);
+  if (ext !== '' && posix.extname(example) === ext) places.push(example);
+  return places;
+}
+
+/**
+ * Where a fixture file is presented to a linter: inside the guardrail's scope, so the globs of the
+ * repository's configuration apply even when the fixtures live outside the repository. For each
+ * scope glob in order and each of its examples, the places of `placesFor` are tried; the first
+ * that the guardrail selects and that stays inside the repository wins.
+ * @param {{ scope?: string[], exclude?: string[] }} guardrail
+ * @param {string} rel fixture-relative path
+ * @param {string[]} [excludes] global excludes
+ * @returns {string | null} repository-relative virtual path, or null when no place is in scope
+ */
+export function fixtureVirtualPath(guardrail, rel, excludes = []) {
+  const select = ruleSelector(guardrail, excludes);
+  for (const glob of guardrail.scope ?? []) {
+    /** @type {string[]} */
+    let examples;
+    try {
+      examples = globExamples(glob);
+    } catch {
+      continue;
+    }
+    for (const example of examples) {
+      for (const place of placesFor(example, rel)) {
+        if (insideRepository(place) && select(place)) return posix.normalize(place);
+      }
+    }
+  }
+  return null;
 }
 
 /**
