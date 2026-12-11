@@ -24,7 +24,7 @@ function walk(dir) {
 const ok = (stdout, code = 0) => ({ code, signal: null, stdout, stderr: '' });
 
 /**
- * Emulates dependency-cruiser (`no-vendor`), eslint (`no-console`) and ruff (TID251 on `requests`)
+ * Emulates dependency-cruiser (`no-vendor`), eslint and oxlint (`no-console`, `no-debugger`) and ruff (TID251 on `requests`)
  * well enough to drive the real mapping code of the engines. Everything else runs for real.
  * @type {import('../../src/base/process.mjs').Run}
  */
@@ -61,6 +61,20 @@ export const fakeRun = async (argv, opts) => {
       return { filePath: isAbsolute(f) ? f : join(opts.cwd, f), messages };
     });
     return ok(JSON.stringify(results), results.some((r) => r.messages.length) ? 1 : 0);
+  }
+  if (tool === 'fake-oxlint') {
+    const files = args.slice(args.indexOf('--') + 1);
+    /** @type {any[]} */
+    const diagnostics = [];
+    for (const f of files) {
+      const lines = readFileSync(isAbsolute(f) ? f : join(opts.cwd, f), 'utf8').split('\n');
+      lines.forEach((l, i) => {
+        const c = l.indexOf('console.');
+        if (c >= 0 && !(lines[i - 1] ?? '').includes('oxlint-disable-next-line')) diagnostics.push({ message: 'Unexpected console statement.', code: 'eslint(no-console)', severity: 'error', filename: f, labels: [{ span: { offset: 0, length: 1, line: i + 1, column: c + 1 } }] });
+        if (l.includes('debugger')) diagnostics.push({ message: '`debugger` statement is not allowed', code: 'eslint(no-debugger)', severity: 'error', filename: f, labels: [{ span: { offset: 0, length: 9, line: i + 1, column: 1 } }] });
+      });
+    }
+    return ok(JSON.stringify({ diagnostics, number_of_files: files.length, number_of_rules: 2, threads_count: 1, start_time: 0 }), diagnostics.length > 0 ? 1 : 0);
   }
   if (tool === 'ruff') {
     const files = args.slice(args.indexOf('--') + 1);

@@ -35,7 +35,7 @@ export const BUILTIN_IDS = Object.freeze([
   'ARCH-UNIT', 'ARCH-EXPORTS', 'ARCH-TSCONFIG', 'ARCH-GENERATED', 'ARCH-REGISTRY', 'ARCH-RESERVED', 'ARCH-SYNC', 'ARCH-LEDGER', 'ARCH-POLICY',
 ]);
 
-export const ENGINES = Object.freeze(['command', 'depcruise', 'eslint', 'pattern', 'ruff', 'suppressions']);
+export const ENGINES = Object.freeze(['command', 'depcruise', 'eslint', 'oxlint', 'pattern', 'ruff', 'suppressions']);
 
 export const ID_PATTERN = /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/;
 

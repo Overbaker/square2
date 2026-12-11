@@ -119,6 +119,22 @@ test('self-test: a check that lists another id as unknown for a fixture tree fai
   assert.deepEqual(await judgeFixture(model, target, { findings: [], version: 'v', unknown: [g.id] }, 'pattern'), [`[S2-SELFTEST] ${g.id} could not be judged on .square2/fixtures/${g.id}/bad/ (the check pattern lists it as unknown) — Instead: see the notice of the check, make the guardrail cheaper to evaluate, or simplify the fixture`]);
 });
 
+test('self-test: an eslint guardrail whose bad fixture does not fire names eslint-plugin-oxlint when the repository has it', async () => {
+  const root = tempDir('square2-oxlint-plugin-');
+  const fixture = tempDir('square2-fixture-');
+  const eslint = /** @type {any} */ ({ ...engineGuardrail(), check: { engine: 'eslint', options: { rule: 'no-console' } } });
+  const pattern = /** @type {any} */ (engineGuardrail());
+  const model = /** @type {any} */ ({ root, policy: {}, guardrails: [eslint] });
+  /** @param {any} g */
+  const line = async (g) => (await judgeFixture(model, { guardrail: g, side: 'bad', root: fixture }, { findings: [], version: 'v', unknown: [] }, g.check.engine))[0] ?? '';
+  const hint = '; the repository has eslint-plugin-oxlint, which turns off the ESLint rules that Oxlint also has: check such a rule with the engine oxlint';
+  assert.ok(!(await line(eslint)).includes('eslint-plugin-oxlint'));
+  mkdirSync(join(root, 'node_modules', 'eslint-plugin-oxlint'), { recursive: true });
+  writeFileSync(join(root, 'node_modules', 'eslint-plugin-oxlint', 'package.json'), '{ "name": "eslint-plugin-oxlint" }\n');
+  assert.equal(await line(eslint), `[S2-SELFTEST] ${eslint.id} did not fire on .square2/fixtures/${eslint.id}/bad/${hint} — Instead: fix the guardrail, its engine settings or the fixture so that the bad fixture is flagged`);
+  assert.ok(!(await line(pattern)).includes('eslint-plugin-oxlint'), 'only a guardrail of the engine eslint gets the hint');
+});
+
 test('S2-WROTE of a run in which no check started a program holds no clause about starters', async (t) => {
   const saved = PATTERN_TIMEOUTS.perFileMs;
   PATTERN_TIMEOUTS.perFileMs = 300;

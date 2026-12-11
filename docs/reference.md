@@ -163,7 +163,7 @@ A check, of an engine or of an external runner:
 <!-- keys: model.v2.json#/$defs/engine_check model.v2.json#/$defs/external_check -->
 | Key | Required | Judge | Meaning |
 |---|---|---|---|
-| `engine` | kind `engine` | (none) | one of `command`, `depcruise`, `eslint`, `pattern`, `ruff`, `suppressions` |
+| `engine` | kind `engine` | (none) | one of `command`, `depcruise`, `eslint`, `oxlint`, `pattern`, `ruff`, `suppressions` |
 | `options` | no | (none) | the options of the engine (see "Engines") |
 | `external` | kind `external` | (none) | what runs it: `test`, `type`, `review`, `process`, `prose` or `build` |
 | `command` | no | description | kind `external`: one line, the command that runs it; the enforcement block shows it |
@@ -567,7 +567,7 @@ fires on the introducing commit and not on its first parent: `.square2/replay/<i
 
 | Kind | Run by | Notes |
 |---|---|---|
-| `engine` | one of the six engines, inside `check` | needs `check.engine`, `scope`, `instead` and both fixture trees when it runs |
+| `engine` | one of the seven engines, inside `check` | needs `check.engine`, `scope`, `instead` and both fixture trees when it runs |
 | `builtin` | the tool, inside `check` | its id is one of the built-in ids below; it has no `check` and no `scope` |
 | `external` | something else: a test suite, a type checker, the review, a process, prose, a build | `check` never runs it; the judge ratchets its state; the ledger counts it |
 
@@ -593,8 +593,9 @@ the vendored path.
 | Engine | What it runs | Options |
 |---|---|---|
 | `pattern` | nothing: a regular expression in the tool | `pattern` (a JavaScript regular expression; no backreference, no nested quantifier), `flags` (any of `i`, `m`, `s`, `u`), `require_absent` (a file where this also matches is not reported), `message` |
-| `suppressions` | for JavaScript and TypeScript files, a Node program that loads the `typescript` package of the repository to read the comments (without that package: `[S2-ENGINE-MISSING]`); Python files are read inside the tool. It finds `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `noqa`, `ruff: noqa`, `flake8: noqa` and `type: ignore` | none; the guardrail key `require_reason` reports only those without a reason |
+| `suppressions` | for JavaScript and TypeScript files, a Node program that loads the `typescript` package of the repository to read the comments (without that package: `[S2-ENGINE-MISSING]`); Python files are read inside the tool. It finds `eslint-disable`, `oxlint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `noqa`, `ruff: noqa`, `flake8: noqa` and `type: ignore` | none; the guardrail key `require_reason` reports only those without a reason |
 | `eslint` | the ESLint of the repository | `rule`: the ESLint rule id (required) |
+| `oxlint` | the Oxlint of the repository | `rule`: the rule as the Oxlint config names it, for example `no-console` or `typescript/no-explicit-any` (required); the other names that Oxlint takes for a plugin, such as `@typescript-eslint`, name the same rule |
 | `depcruise` | the dependency-cruiser of the repository | `rule`: the name of a forbidden rule of its configuration (default: the id after `S2-DEP-`, in lower case); `match_specifier`: `true` also reports an import whose written specifier matches the rule when the resolved path does not |
 | `ruff` | ruff, or `engines.ruff.command` of the policy | `select`, `ignore`, `args` |
 | `command` | the program of `argv` | `argv`: a list; `{root}` is the tree to check, `{repo}` the repository, and a first word `node` is the running Node |
@@ -604,8 +605,18 @@ The program of a `command` guardrail prints one JSON object on each line of stan
 are ignored. `subject` is the input of the fingerprint, so a path in it is written relative to the
 root, as in `path`. The `pattern` engine gives each file two seconds; a file that takes longer is
 `[S2-PATTERN-TIMEOUT]` and the guardrail is not judged in that run (exit 2). The configuration of
-`eslint` and `depcruise` is `engines.<name>.config` of the policy, else the default file name of
-the tool at the top of the repository.
+`eslint`, `oxlint` and `depcruise` is `engines.<name>.config` of the policy, else the default file
+name of the tool at the top of the repository; of the default names of Oxlint at most one may
+exist there, as Oxlint requires.
+
+`oxlint` always gets the configuration by its path, so the configuration files of the directories
+below, which Oxlint loads otherwise, cannot change what it reports. `eslint` and `oxlint` present a
+fixture file at a path inside the scope of the guardrail, so the globs of the configuration apply
+to it as to a file of the repository: `eslint` reads it from standard input under that path, and
+`oxlint` lints it in a temporary view of the repository
+([decision](decisions.md#fixtures-in-a-view)). A fixture file that the Oxlint configuration
+ignores at that path (`ignorePatterns`) is `[S2-ENGINE-FAILED]`, and so is a file that Oxlint
+cannot parse.
 
 ### Built-in checks
 
@@ -756,13 +767,14 @@ are what the check gave, and the fingerprint is made from the subject. For each 
 - `suppressions`: the suppression comment with its codes, and `has suppression <comment>` (with
   `without a reason` at the end when `require_reason` is set);
 - `eslint`: the message of the ESLint rule, as both;
+- `oxlint`: the message of the Oxlint rule, as both;
 - `ruff`: the code of the rule and its message, as both;
 - `depcruise`: the imported module as the import writes it (or as dependency-cruiser resolves it),
   and `imports <module>`;
 - `command`: the `subject` that the program printed, as both.
 
 `check` changes none of this text. So a check that gives a text with the path of the checkout,
-for example a rule of ESLint or ruff whose message names it, gets a line and a fingerprint that
+for example a rule of ESLint, Oxlint or ruff whose message names it, gets a line and a fingerprint that
 differ between two checkouts. For a `command` guardrail, whose program is given the root, `check`
 prints this notice when a subject holds the path of the checkout, and changes nothing:
 

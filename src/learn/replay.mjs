@@ -71,7 +71,7 @@ const USAGE_INSTEAD = 'run replay with (--guardrail <id> | --candidate <file> --
 const RECORD_INSTEAD = 'write one guardrail record as JSON that matches schemas/model.v2.json (#/$defs/guardrail)';
 const FIXTURES_INSTEAD = 'give a directory whose tree bad holds at least one regular file, with no link and no secret';
 const GIT_INSTEAD = 'make sure git works in this repository and run again';
-const PACKAGE_ENGINES = Object.freeze(['command', 'depcruise', 'eslint']);
+const PACKAGE_ENGINES = Object.freeze(['command', 'depcruise', 'eslint', 'oxlint']);
 const POLICY_FIELDS = Object.freeze(['branch', 'approvers', 'max_exception_ttl_days', 'generated', 'commands', 'engines', 'env']);
 
 /** The replay could not judge the guardrail on a commit. */
@@ -308,7 +308,7 @@ function replayed(record) {
 /**
  * @param {Pick<Guardrail, 'id' | 'kind' | 'check'>} record
  * @returns {boolean} whether the check of the record loads the installed packages of the checkout:
- * the engines eslint, depcruise and command, and the built-in unit checks (they start tsc or the
+ * the engines eslint, oxlint, depcruise and command, and the built-in unit checks (they start tsc or the
  * package manager)
  */
 export function needsPackages(record) {

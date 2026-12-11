@@ -126,7 +126,7 @@ many texts.
 ## One record: the guardrail
 
 **Decided.** Every rule is a guardrail record with an id, a kind, a state, a layer, a class, a
-level, an owner, a `law` of one line and a proof. Kind `engine` runs one of six engines, kind
+level, an owner, a `law` of one line and a proof. Kind `engine` runs one of seven engines, kind
 `builtin` a check of the tool, and kind `external` is run by something else.
 
 **Why.** One concept keeps the judge, the report and the enforcement block simple: each compares
@@ -304,6 +304,25 @@ temporary directory and compared there.
 **Why.** A check that changes the tree can hide what it was meant to find.
 
 **Rejected.** Trusting each engine to be read-only.
+
+<a id="fixtures-in-a-view"></a>
+## A linter without standard input lints its fixtures in a view of the repository
+
+**Decided.** The `oxlint` engine lints the files of a fixture tree in a temporary directory that
+stands for the repository: each fixture file lies at a path inside the scope of the guardrail,
+every other entry on the way to it is a symbolic link to the entry of the repository, and Oxlint
+gets the configuration by its path in that directory. The directory is removed when the check
+ends. The `eslint` engine reads a fixture file from standard input under such a path instead.
+
+**Why.** Oxlint reads no standard input, and it matches the globs of `overrides` and resolves
+`extends` and plugins from the path of the configuration as it is given. In the view a fixture file
+gets the rules that a file at its path in the repository gets, so a rule that the configuration
+turns off there fails the self-test, and nothing is written into the repository.
+
+**Rejected.** Writing the fixture into the work tree; linting it where it lies, where the overrides
+of paths do not apply; a temporary configuration that extends the repository's, because Oxlint
+reads `env` and `ignorePatterns` only from the configuration it is given; the language server of
+Oxlint, which needs a conversation instead of one start.
 
 <a id="one-report"></a>
 ## One report, one line for each finding

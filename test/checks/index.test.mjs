@@ -5,7 +5,7 @@ import { BUILTIN_CHECKS as EVERY_BUILTIN, CHECKS as EVERY_CHECK, ENGINE_CHECKS a
 import { BUILTIN_IDS, ENGINES } from '../../src/model/guardrails.mjs';
 
 /** Every check name that the frozen map CHECKS holds. */
-const CHECK_NAMES = ['command', 'depcruise', 'eslint', 'generated', 'ledger', 'pattern', 'registries', 'reserved', 'ruff', 'suppressions', 'sync', 'units'];
+const CHECK_NAMES = ['command', 'depcruise', 'eslint', 'generated', 'ledger', 'oxlint', 'pattern', 'registries', 'reserved', 'ruff', 'suppressions', 'sync', 'units'];
 
 /** Every pair of a built-in id and the check that BUILTIN_CHECKS gives it. */
 const BUILTIN_PAIRS = [
@@ -32,9 +32,9 @@ function part(map, keys) {
 const ALL_CHECKS = part(EVERY_CHECK, [...ENGINES, 'generated', 'units']);
 const BUILTIN_CHECKS = part(EVERY_BUILTIN, ['ARCH-EXPORTS', 'ARCH-GENERATED', 'ARCH-TSCONFIG', 'ARCH-UNIT']);
 
-test('CHECKS is frozen and holds exactly the six engines', () => {
+test('CHECKS is frozen and holds exactly the seven engines', () => {
   assert.equal(Object.isFrozen(CHECKS), true);
-  assert.deepEqual(Object.keys(CHECKS).sort(), ['command', 'depcruise', 'eslint', 'pattern', 'ruff', 'suppressions']);
+  assert.deepEqual(Object.keys(CHECKS).sort(), ['command', 'depcruise', 'eslint', 'oxlint', 'pattern', 'ruff', 'suppressions']);
   assert.deepEqual(Object.keys(CHECKS).sort(), [...ENGINES].sort());
   for (const [name, check] of Object.entries(CHECKS)) {
     assert.equal(check.name, name);
@@ -42,6 +42,7 @@ test('CHECKS is frozen and holds exactly the six engines', () => {
     assert.equal(typeof check.check, 'function', name);
   }
   assert.equal(typeof CHECKS.eslint.checkMany, 'function');
+  assert.equal(typeof CHECKS.oxlint.checkMany, 'function');
   assert.equal(typeof CHECKS.ruff.checkMany, 'function');
 });
 
@@ -49,10 +50,10 @@ test('CHECKS cannot be extended or changed', () => {
   assert.throws(() => { /** @type {any} */ (CHECKS).mine = CHECKS.pattern; }, TypeError);
   assert.throws(() => { /** @type {any} */ (CHECKS).pattern = CHECKS.command; }, TypeError);
   assert.throws(() => { delete (/** @type {any} */ (CHECKS)).ruff; }, TypeError);
-  assert.equal(Object.keys(CHECKS).length, 6);
+  assert.equal(Object.keys(CHECKS).length, 7);
 });
 
-test('the frozen map holds the six engines and the built-in checks, and names each built-in id', () => {
+test('the frozen map holds the seven engines and the built-in checks, and names each built-in id', () => {
   assert.equal(Object.isFrozen(ALL_CHECKS), true);
   assert.deepEqual(Object.keys(ALL_CHECKS).sort(), [...ENGINES, 'generated', 'units'].sort());
   for (const name of ENGINES) assert.equal(ALL_CHECKS[name], CHECKS[name]);

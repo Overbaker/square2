@@ -220,8 +220,8 @@ function tsDirectives(sf, comments) {
 }
 
 /**
- * ESLint and Python directives in one comment's text (every directive, not
- * just the first).
+ * ESLint, Oxlint and Python directives in one comment's text (every directive,
+ * not just the first). Oxlint honours its own `oxlint-disable` comments and those of ESLint.
  * @param {string} text comment content
  * @param {'js' | 'py'} lang
  * @returns {Directive[]}
@@ -231,7 +231,7 @@ export function directives(text, lang) {
   const out = [];
   if (lang === 'js') {
     const t = text.replace(/^\s+/, '');
-    const es = /^eslint-disable(?:-next-line|-line)?(?=$|\s)/.exec(t);
+    const es = /^(?:eslint|oxlint)-disable(?:-next-line|-line)?(?=$|\s)/.exec(t);
     if (es) {
       const { codes, rest } = eslintCodes(t.slice(es[0].length));
       out.push({ name: es[0], codes, rest });

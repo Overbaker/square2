@@ -14,7 +14,7 @@
 square² makes repository architecture rules enforceable — without adding a SaaS platform, a new linter, or a single runtime dependency.
 
 - **Rules as data, backed by proof.** Declare guardrails once in `.square2/` as canonical JSON. Every running guardrail needs a defect replay or a tracked decision anchor, plus `bad/` and `good/` fixtures tested on every run.
-- **Check runs your tools, writes nothing, names the fix.** Wraps `eslint`, `ruff`, `depcruise`, `pattern`, `suppressions`, custom `command` checks, and monorepo `ARCH-*` checks in one deterministic Node.js 22+ process.
+- **Check runs your tools, writes nothing, names the fix.** Wraps `eslint`, `oxlint`, `ruff`, `depcruise`, `pattern`, `suppressions`, custom `command` checks, and monorepo `ARCH-*` checks in one deterministic Node.js 22+ process.
 - **Judge runs from the base, on git objects only.** Compares the base commit against the merge result using the **base** commit's vendored copy. A PR cannot lower a guardrail, widen an exception, grow the baseline, edit protected configs, or replace the tool without an approval already landed on the integration branch.
 - **Review is cross-family and strictly advisory.** Once a day, a model from a different family than the commits' authors audits new commits in a read-only copy with no GitHub token. Findings become issues; it never blocks a merge.
 
@@ -95,8 +95,9 @@ square² is a minimal harness, not a linter or build system. Keep the tools your
 | Engine | Runs |
 |---|---|
 | `pattern` | Built-in regex check (no external tool, 2s per-file timeout) |
-| `suppressions` | Catches `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `noqa`, `ruff: noqa`, `flake8: noqa`, `type: ignore` |
+| `suppressions` | Catches `eslint-disable`, `oxlint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `noqa`, `ruff: noqa`, `flake8: noqa`, `type: ignore` |
 | `eslint` | Your repository's ESLint rules |
+| `oxlint` | Your repository's Oxlint rules |
 | `depcruise` | Your repository's dependency-cruiser boundary rules |
 | `ruff` | Ruff for Python repositories |
 | `command` | Any executable printing JSON lines `{"path", "line", "subject"}` |

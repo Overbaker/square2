@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { compareStrings } from '../base/canonical-json.mjs';
@@ -371,6 +372,18 @@ async function excludeHint(model, root) {
 }
 
 /**
+ * @param {Model} model
+ * @param {Guardrail} g
+ * @returns {string} for a guardrail of the engine eslint in a repository that has eslint-plugin-oxlint,
+ *   the reason why its rule may be off; else ''
+ */
+function oxlintPluginHint(model, g) {
+  const engine = g.kind === 'engine' ? /** @type {{ engine?: unknown } | undefined} */ (g.check)?.engine : undefined;
+  if (engine !== 'eslint' || !existsSync(join(model.root, 'node_modules', 'eslint-plugin-oxlint', 'package.json'))) return '';
+  return '; the repository has eslint-plugin-oxlint, which turns off the ESLint rules that Oxlint also has: check such a rule with the engine oxlint';
+}
+
+/**
  * @typedef {object} Runtime
  * @property {string} root
  * @property {Model} model
@@ -413,7 +426,7 @@ export async function judgeFixture(model, target, result, name) {
   }
   const found = finalizeFindings(r.findings, [g]);
   if (target.side === 'bad' && found.length === 0) {
-    return [formatDiagnostic('S2-SELFTEST', `${g.id} did not fire on ${where}${await excludeHint(model, target.root)}`, 'fix the guardrail, its engine settings or the fixture so that the bad fixture is flagged')];
+    return [formatDiagnostic('S2-SELFTEST', `${g.id} did not fire on ${where}${await excludeHint(model, target.root)}${oxlintPluginHint(model, g)}`, 'fix the guardrail, its engine settings or the fixture so that the bad fixture is flagged')];
   }
   if (target.side === 'good' && found.length > 0) {
     const f = /** @type {FinalFinding} */ (found[0]);

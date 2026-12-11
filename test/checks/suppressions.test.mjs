@@ -64,6 +64,26 @@ test('suppressions: every eslint-disable and @ts form', () => {
   ]);
 });
 
+test('suppressions: every oxlint-disable form, which Oxlint honours as it does those of ESLint', () => {
+  const src = [
+    '/* oxlint-disable */',
+    '/* oxlint-disable no-alert, typescript/no-explicit-any */',
+    '// oxlint-disable-next-line no-console -- startup banner',
+    'x(); // oxlint-disable-line',
+    'const s = "// oxlint-disable";',
+    '// TODO oxlint-disable later',
+    '// oxlint-disabled is no directive',
+    '// oxlint-enable',
+  ].join('\n');
+  assert.deepEqual(scan('a.ts', src).map((s) => [s.line, s.subject, s.hasReason]), [
+    [1, 'oxlint-disable', false],
+    [2, 'oxlint-disable no-alert,typescript/no-explicit-any', false],
+    [3, 'oxlint-disable-next-line no-console', true],
+    [4, 'oxlint-disable-line', false],
+  ]);
+  assert.deepEqual(directives(' oxlint-disable-next-line a, b: why', 'js'), [{ name: 'oxlint-disable-next-line', codes: ['a', 'b'], rest: ': why' }]);
+});
+
 test('suppressions: python comments, strings and docstrings', () => {
   const src = [
     '"""Docstring with # noqa"""',
